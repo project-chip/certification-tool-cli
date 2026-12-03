@@ -19,10 +19,11 @@ from pathlib import Path
 from typing import Any
 
 import click
+from httpx import Timeout, TimeoutException
 from pydantic import ValidationError
 
 from th_cli.api_lib_autogen.api_client import SyncApis
-from th_cli.api_lib_autogen.exceptions import UnexpectedResponse
+from th_cli.api_lib_autogen.exceptions import ResponseHandlingException, UnexpectedResponse
 from th_cli.api_lib_autogen.models import (
     PICS,
     BodyImportprojectConfigApiV1ProjectsImportPost,
@@ -58,11 +59,18 @@ def project():
     pass
 
 
+# `project logs` asks the backend for an archive of every log row of every execution in the project. The backend
+# builds the whole archive before it sends the first byte, so the wait grows with the project and httpx's default 5s
+# read timeout is far too short (a project with 12 executions, 36 MB of logs, failed at 5.8s every time). A single
+# execution's log gets 120s (TEST_RUN_EXECUTION_IO_TIMEOUT); a project is the sum of its executions.
+PROJECT_LOGS_TIMEOUT = Timeout(300.0, connect=10.0)  # 300s read/write, 10s connect
+
+
 @contextmanager
-def get_sync_apis(operation: str):
+def get_sync_apis(operation: str, timeout: Timeout | None = None):
     client = None
     try:
-        client = get_client()
+        client = get_client(timeout=timeout)
         yield SyncApis(client)
     except CLIError:
         raise
@@ -333,7 +341,7 @@ def applicable_tests(id: int, json_output: bool) -> None:
 )
 def logs(id: int, grouped: bool, output_file: str | None) -> None:
     """Download all logs for a project as a single zip archive"""
-    with get_sync_apis("logs") as sync_apis:
+    with get_sync_apis("logs", timeout=PROJECT_LOGS_TIMEOUT) as sync_apis:
         _download_project_logs(sync_apis, id, grouped, output_file)
 
 
@@ -737,6 +745,15 @@ def _download_project_logs(sync_apis: SyncApis, id: int, grouped: bool, output_f
         log_bytes: bytes = sync_apis.projects_api.download_project_logs_api_v1_projects__id__logs_get(
             id=id, grouped=grouped
         )
+    except ResponseHandlingException as e:
+        if isinstance(e.error, TimeoutException):
+            # The connection worked, so "is the backend running?" would send the user the wrong way: it is running
+            # and still building the archive.
+            raise CLIError(
+                f"The backend did not start sending the logs of project {id} within {PROJECT_LOGS_TIMEOUT.read:.0f}s. "
+                "It is reachable, but building the archive of a project with many or large executions takes longer."
+            ) from e
+        raise
     except UnexpectedResponse as e:
         if e.status_code == 404:
             if isinstance(e.content, dict):

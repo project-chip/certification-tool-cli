@@ -19,12 +19,13 @@ import json
 from pathlib import Path
 from unittest.mock import Mock, patch
 
+import httpx
 import pytest
 from click.testing import CliRunner
 
 from th_cli.api_lib_autogen import models as api_models
-from th_cli.api_lib_autogen.exceptions import UnexpectedResponse
-from th_cli.commands.project import project
+from th_cli.api_lib_autogen.exceptions import ResponseHandlingException, UnexpectedResponse
+from th_cli.commands.project import PROJECT_LOGS_TIMEOUT, project
 
 
 @pytest.mark.unit
@@ -1068,6 +1069,70 @@ class TestImportProjectCommand:
 
         assert result.exit_code == 0
         assert "--file" in result.output
+
+
+@pytest.mark.unit
+@pytest.mark.cli
+class TestProjectLogsTimeout:
+    """`project logs` must not use httpx's 5s default: the backend sends the first byte only after it has built the
+    whole archive, so the wait grows with the project."""
+
+    def invoke_logs(self, cli_runner, mock_sync_apis, mock_api_client, temp_dir, **download):
+        mock_sync_apis.projects_api.download_project_logs_api_v1_projects__id__logs_get.configure_mock(**download)
+        with patch("th_cli.commands.project.get_client", return_value=mock_api_client) as get_client:
+            with patch("th_cli.commands.project.SyncApis", return_value=mock_sync_apis):
+                with cli_runner.isolated_filesystem(temp_dir=temp_dir):
+                    result = cli_runner.invoke(project, ["logs", "--id", "1"])
+                    written = list(Path(".").iterdir())
+        return result, get_client, written
+
+    def test_logs_asks_for_an_extended_timeout(
+        self, cli_runner, mock_sync_apis, mock_api_client, sample_project, temp_dir
+    ):
+        mock_sync_apis.projects_api.read_project_api_v1_projects__id__get.return_value = sample_project
+        result, get_client, _ = self.invoke_logs(
+            cli_runner, mock_sync_apis, mock_api_client, temp_dir, return_value=b"zip"
+        )
+        assert result.exit_code == 0
+        assert get_client.call_args.kwargs["timeout"] is PROJECT_LOGS_TIMEOUT
+        assert PROJECT_LOGS_TIMEOUT.read >= 120.0  # at least what a single execution's log download gets
+        assert PROJECT_LOGS_TIMEOUT.connect == 10.0
+
+    def test_other_project_commands_keep_the_default_timeout(self, cli_runner, mock_sync_apis, mock_api_client):
+        mock_sync_apis.projects_api.read_projects_api_v1_projects__get.return_value = []
+        with patch("th_cli.commands.project.get_client", return_value=mock_api_client) as get_client:
+            with patch("th_cli.commands.project.SyncApis", return_value=mock_sync_apis):
+                cli_runner.invoke(project, ["list"])
+        assert get_client.call_args.kwargs["timeout"] is None
+
+    def test_a_read_timeout_is_reported_as_slow_not_as_backend_down(
+        self, cli_runner, mock_sync_apis, mock_api_client, temp_dir
+    ):
+        error = ResponseHandlingException(httpx.ReadTimeout(""))
+        result, _, written = self.invoke_logs(cli_runner, mock_sync_apis, mock_api_client, temp_dir, side_effect=error)
+        assert result.exit_code == 1
+        assert "did not start sending the logs of project 1 within 300s" in result.output
+        assert "reachable" in result.output
+        assert "Is the backend running?" not in result.output  # the connection worked
+        assert written == []  # no partial file
+
+    def test_a_refused_connection_still_gets_the_backend_hint(
+        self, cli_runner, mock_sync_apis, mock_api_client, temp_dir
+    ):
+        error = ResponseHandlingException(httpx.ConnectError(""))
+        result, _, _ = self.invoke_logs(cli_runner, mock_sync_apis, mock_api_client, temp_dir, side_effect=error)
+        assert result.exit_code == 1
+        assert "ConnectError" in result.output
+        assert "Is the backend running?" in result.output
+        assert "did not start sending" not in result.output
+
+    def test_every_kind_of_httpx_timeout_is_treated_as_a_timeout(
+        self, cli_runner, mock_sync_apis, mock_api_client, temp_dir
+    ):
+        for exc in (httpx.ReadTimeout(""), httpx.WriteTimeout(""), httpx.PoolTimeout("")):
+            error = ResponseHandlingException(exc)
+            result, _, _ = self.invoke_logs(cli_runner, mock_sync_apis, mock_api_client, temp_dir, side_effect=error)
+            assert "did not start sending" in result.output, type(exc).__name__
 
 
 @pytest.mark.unit
