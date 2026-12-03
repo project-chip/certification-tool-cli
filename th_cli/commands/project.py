@@ -752,7 +752,8 @@ def _download_project_logs(sync_apis: SyncApis, id: int, grouped: bool, output_f
             # the archive of a large project is the likely cause, not an established fact. Connect, write and pool
             # timeouts do not mean that, and keep the generic transport error below.
             raise CLIError(
-                f"Timed out waiting for the logs of project {id}: no data received for {PROJECT_LOGS_TIMEOUT.read:.0f}s. "
+                f"Timed out waiting for the logs of project {id}: no data received for "
+                f"{PROJECT_LOGS_TIMEOUT.read:.0f}s. "
                 "The backend accepted the connection; building the archive of a project with many or large "
                 "executions can take longer than that."
             ) from e
