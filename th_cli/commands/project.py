@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Any
 
 import click
-from httpx import Timeout, TimeoutException
+from httpx import ReadTimeout, Timeout
 from pydantic import ValidationError
 
 from th_cli.api_lib_autogen.api_client import SyncApis
@@ -746,12 +746,15 @@ def _download_project_logs(sync_apis: SyncApis, id: int, grouped: bool, output_f
             id=id, grouped=grouped
         )
     except ResponseHandlingException as e:
-        if isinstance(e.error, TimeoutException):
-            # The connection worked, so "is the backend running?" would send the user the wrong way: it is running
-            # and still building the archive.
+        if isinstance(e.error, ReadTimeout):
+            # The connection was made, so "is the backend running?" would send the user the wrong way. httpx's read
+            # timeout runs between chunks of data, so this does not say whether the first byte ever arrived; building
+            # the archive of a large project is the likely cause, not an established fact. Connect, write and pool
+            # timeouts do not mean that, and keep the generic transport error below.
             raise CLIError(
-                f"The backend did not start sending the logs of project {id} within {PROJECT_LOGS_TIMEOUT.read:.0f}s. "
-                "It is reachable, but building the archive of a project with many or large executions takes longer."
+                f"Timed out waiting for the logs of project {id}: no data received for {PROJECT_LOGS_TIMEOUT.read:.0f}s. "
+                "The backend accepted the connection; building the archive of a project with many or large "
+                "executions can take longer than that."
             ) from e
         raise
     except UnexpectedResponse as e:

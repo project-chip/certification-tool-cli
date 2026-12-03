@@ -1111,8 +1111,8 @@ class TestProjectLogsTimeout:
         error = ResponseHandlingException(httpx.ReadTimeout(""))
         result, _, written = self.invoke_logs(cli_runner, mock_sync_apis, mock_api_client, temp_dir, side_effect=error)
         assert result.exit_code == 1
-        assert "did not start sending the logs of project 1 within 300s" in result.output
-        assert "reachable" in result.output
+        assert "no data received for 300s" in result.output
+        assert "accepted the connection" in result.output
         assert "Is the backend running?" not in result.output  # the connection worked
         assert written == []  # no partial file
 
@@ -1124,15 +1124,18 @@ class TestProjectLogsTimeout:
         assert result.exit_code == 1
         assert "ConnectError" in result.output
         assert "Is the backend running?" in result.output
-        assert "did not start sending" not in result.output
+        assert "no data received" not in result.output
 
-    def test_every_kind_of_httpx_timeout_is_treated_as_a_timeout(
+    def test_only_a_read_timeout_is_reported_as_slow_archive(
         self, cli_runner, mock_sync_apis, mock_api_client, temp_dir
     ):
-        for exc in (httpx.ReadTimeout(""), httpx.WriteTimeout(""), httpx.PoolTimeout("")):
+        """Connect, write and pool timeouts do not say the backend accepted the connection and is busy."""
+        for exc in (httpx.ConnectTimeout(""), httpx.WriteTimeout(""), httpx.PoolTimeout("")):
             error = ResponseHandlingException(exc)
             result, _, _ = self.invoke_logs(cli_runner, mock_sync_apis, mock_api_client, temp_dir, side_effect=error)
-            assert "did not start sending" in result.output, type(exc).__name__
+            assert result.exit_code == 1, type(exc).__name__
+            assert "no data received" not in result.output, type(exc).__name__
+            assert "accepted the connection" not in result.output, type(exc).__name__
 
 
 @pytest.mark.unit
