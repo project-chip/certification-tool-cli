@@ -427,8 +427,17 @@ def _list_projects(
     else:
         projects = __list_project_by_batch(archived, skip, limit)
 
-    if projects is None or (isinstance(projects, list) and len(projects) == 0):
+    if projects is None:
         raise CLIError("Server did not return any project")
+
+    if isinstance(projects, list) and len(projects) == 0:
+        # An empty result is a valid answer, not an error (e.g. no archived projects)
+        if json:
+            __print_json(projects)
+        else:
+            kind = "archived projects" if archived else "projects"
+            click.echo(colorize_warning(f"No {kind} found."))
+        return
 
     if json:
         __print_json(projects)

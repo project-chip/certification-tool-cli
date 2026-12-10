@@ -398,8 +398,37 @@ class TestListProjectsCommand:
             result = cli_runner.invoke(project, ["list"])
 
         # Assert
-        assert result.exit_code == 1
-        assert "Error: Server did not return any project" in result.output
+        assert result.exit_code == 0
+        assert "No projects found." in result.output
+
+    def test_list_projects_archived_none_found(
+        self,
+        cli_runner: CliRunner,
+        mock_sync_apis: Mock,
+    ) -> None:
+        """Empty archived list is informational, not an error."""
+        mock_sync_apis.projects_api.read_projects_api_v1_projects__get.return_value = []
+
+        with patch("th_cli.commands.project.SyncApis", return_value=mock_sync_apis):
+            result = cli_runner.invoke(project, ["list", "--archived"])
+
+        assert result.exit_code == 0
+        assert "No archived projects found." in result.output
+        assert "Server did not return" not in result.output
+
+    def test_list_projects_json_none_found(
+        self,
+        cli_runner: CliRunner,
+        mock_sync_apis: Mock,
+    ) -> None:
+        """--json prints an empty JSON array when there are no projects."""
+        mock_sync_apis.projects_api.read_projects_api_v1_projects__get.return_value = []
+
+        with patch("th_cli.commands.project.SyncApis", return_value=mock_sync_apis):
+            result = cli_runner.invoke(project, ["list", "--json"])
+
+        assert result.exit_code == 0
+        assert json.loads(result.output) == []
 
     def test_list_projects_api_error(
         self,
