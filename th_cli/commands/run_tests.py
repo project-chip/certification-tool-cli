@@ -43,10 +43,7 @@ from th_cli.colorize import (
 )
 from th_cli.config import config as th_config
 from th_cli.exceptions import CLIError, handle_api_error, unexpected_error
-from th_cli.execution_time import (
-    build_execution_time_summary,
-    format_execution_time_summary,
-)
+from th_cli.execution_time import build_execution_time_summary, format_execution_time_summary
 from th_cli.test_run.camera.two_way_talk_handler import TwoWayTalkHandler
 from th_cli.test_run.websocket import IncompleteTestRunError, TestRunSocket
 from th_cli.utils import (
