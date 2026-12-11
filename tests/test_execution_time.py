@@ -122,6 +122,20 @@ class TestSummary:
         run = _run([_suite("S", 0, cases)])
         assert build_execution_time_summary(run)["test_suites"][0]["duration_seconds"] == 25
 
+    def test_suite_fallback_sums_exact_durations_before_rounding(self) -> None:
+        cases = [
+            m.TestCaseExecution.model_construct(
+                public_id=f"C{i}",
+                execution_index=i,
+                state=m.TestStateEnum.passed,
+                started_at=_at(0),
+                completed_at=_at(0) + timedelta(seconds=0.49),
+            )
+            for i in range(10)
+        ]
+        run = _run([_suite("S", 0, cases)])
+        assert build_execution_time_summary(run)["test_suites"][0]["duration_seconds"] == 5
+
     def test_aborted_run_shows_no_time_for_cases_that_never_started(self) -> None:
         run = _run(
             [
@@ -203,3 +217,11 @@ class TestReportExecutionTime:
         await _report_execution_time(apis, 7, str(out), show_summary=False)
         assert "Execution time summary" not in capsys.readouterr().out
         assert json.loads(out.read_text())["run_id"] == 7
+
+    @pytest.mark.asyncio
+    async def test_nothing_requested_skips_the_api_call(self) -> None:
+        apis = Mock()
+        read_run = AsyncMock()
+        apis.test_run_executions_api.read_test_run_execution_api_v1_test_run_executions__id__get = read_run
+        await _report_execution_time(apis, 7, None, show_summary=False)
+        read_run.assert_not_called()

@@ -62,24 +62,27 @@ def build_execution_time_summary(run: m.TestRunExecutionWithChildren) -> dict[st
     suites: list[dict[str, Any]] = []
     for suite in sorted(run.test_suite_executions or [], key=lambda s: s.execution_index):
         cases: list[dict[str, Any]] = []
+        case_durations: list[timedelta] = []
         for case in sorted(suite.test_case_executions or [], key=lambda c: c.execution_index):
+            case_duration = compute_duration(case.started_at, case.completed_at)
+            if case_duration is not None:
+                case_durations.append(case_duration)
             cases.append(
                 {
                     "id": case.public_id,
                     "state": case.state.value,
                     "started_at": case.started_at.isoformat() if case.started_at else None,
                     "completed_at": case.completed_at.isoformat() if case.completed_at else None,
-                    "duration_seconds": _seconds(compute_duration(case.started_at, case.completed_at)),
+                    "duration_seconds": _seconds(case_duration),
                 }
             )
 
         suite_duration = compute_duration(suite.started_at, suite.completed_at)
         if suite_duration is None:
-            # Fall back to the sum of the cases that did run.
-            case_seconds: list[int] = [c["duration_seconds"] for c in cases if c["duration_seconds"] is not None]
-            suite_seconds: int | None = sum(case_seconds) if case_seconds else None
-        else:
-            suite_seconds = _seconds(suite_duration)
+            # Fall back to the sum of the cases that did run. Sum the exact durations and
+            # round once, so many sub-second cases don't each round down to zero.
+            suite_duration = sum(case_durations, timedelta(0)) if case_durations else None
+        suite_seconds = _seconds(suite_duration)
 
         suites.append(
             {

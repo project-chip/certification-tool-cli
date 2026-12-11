@@ -476,6 +476,8 @@ async def _report_execution_time(
     Timestamps are read from the backend, which records them per run, suite and test case.
     A failure here must not mask the run's own result or error, so it only warns.
     """
+    if not (show_summary or timing_json):
+        return  # nothing to print or write, so skip the API call
     try:
         read_run = async_apis.test_run_executions_api.read_test_run_execution_api_v1_test_run_executions__id__get
         summary = build_execution_time_summary(await read_run(id=run_id))
