@@ -24,8 +24,8 @@ from typing import Any
 
 from th_cli.api_lib_autogen import models as m
 
-_LABEL_WIDTH = 40
-_RULE = "-" * 22
+_MIN_LABEL_WIDTH = 40
+_GAP = 2
 
 
 def compute_duration(started_at: datetime | None, completed_at: datetime | None) -> timedelta | None:
@@ -106,14 +106,21 @@ def _format_seconds(seconds: int | None) -> str:
 
 
 def format_execution_time_summary(summary: dict[str, Any]) -> str:
-    """Render the summary built by build_execution_time_summary as text."""
-    lines = ["Execution time summary", "-" * len("Execution time summary")]
-    for suite in summary["test_suites"]:
-        lines.append(f"{'Suite: ' + suite['id']:<{_LABEL_WIDTH}}{_format_seconds(suite['duration_seconds'])}".rstrip())
+    """Render the summary built by build_execution_time_summary as text.
+
+    The label column grows with the longest suite/test id so times never run into the name.
+    """
+    suite_labels = [f"Suite: {suite['id']}" for suite in summary["test_suites"]]
+    case_labels = [f"  {case['id']}" for suite in summary["test_suites"] for case in suite["test_cases"]]
+    width = max([_MIN_LABEL_WIDTH, len("Total elapsed"), *(len(label) + _GAP for label in suite_labels + case_labels)])
+
+    title = "Execution time summary"
+    lines = [title, "-" * len(title)]
+    for suite, suite_label in zip(summary["test_suites"], suite_labels):
+        lines.append(f"{suite_label:<{width}}{_format_seconds(suite['duration_seconds'])}".rstrip())
         for case in suite["test_cases"]:
             duration = _format_seconds(case["duration_seconds"])
-            line = f"{'  ' + case['id']:<{_LABEL_WIDTH}}{duration:<10}{case['state'].upper()}"
-            lines.append(line.rstrip())
-    lines.append("-" * len("Execution time summary"))
-    lines.append(f"{'Total elapsed':<{_LABEL_WIDTH}}{_format_seconds(summary['total_seconds'])}".rstrip())
+            lines.append(f"{'  ' + case['id']:<{width}}{duration:<10}{case['state'].upper()}".rstrip())
+    lines.append("-" * len(title))
+    lines.append(f"{'Total elapsed':<{width}}{_format_seconds(summary['total_seconds'])}".rstrip())
     return "\n".join(lines)

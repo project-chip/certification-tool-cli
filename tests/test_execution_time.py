@@ -162,6 +162,13 @@ class TestSummary:
         assert lines[3] == "  TC-ACL-2.1".ljust(40) + "00:01:35".ljust(10) + "PASSED"
         assert lines[-1] == "Total elapsed".ljust(40) + "00:05:20"
 
+    def test_long_suite_name_keeps_a_gap_before_the_time(self) -> None:
+        name = "Python Testing Suite - Auto commissioning"
+        run = _run([_suite(name, 0, [_case("TC_ACE_1_3", 0, m.TestStateEnum.passed, 0, 11)], start=0, end=37)])
+        suite_line = format_execution_time_summary(build_execution_time_summary(run)).splitlines()[2]
+        assert suite_line.startswith(f"Suite: {name}  ")
+        assert suite_line.endswith("00:00:37")
+
 
 class TestReportExecutionTime:
     @pytest.mark.asyncio
@@ -184,3 +191,15 @@ class TestReportExecutionTime:
         )
         await _report_execution_time(apis, 7)
         assert "Could not print execution time summary" in capsys.readouterr().err
+
+    @pytest.mark.asyncio
+    async def test_hidden_summary_prints_nothing_but_still_writes_json(self, tmp_path, capsys) -> None:
+        run = _run([_suite("S", 0, [_case("A", 0, m.TestStateEnum.passed, 0, 5)], start=0, end=5)])
+        apis = Mock()
+        apis.test_run_executions_api.read_test_run_execution_api_v1_test_run_executions__id__get = AsyncMock(
+            return_value=run
+        )
+        out = tmp_path / "timing.json"
+        await _report_execution_time(apis, 7, str(out), show_summary=False)
+        assert "Execution time summary" not in capsys.readouterr().out
+        assert json.loads(out.read_text())["run_id"] == 7
