@@ -23,12 +23,7 @@ import pytest
 
 from th_cli.api_lib_autogen import models as m
 from th_cli.commands.run_tests import _report_execution_time
-from th_cli.execution_time import (
-    build_execution_time_summary,
-    compute_duration,
-    format_duration,
-    format_execution_time_summary,
-)
+from th_cli.execution_time import build_execution_time_summary, compute_duration, format_execution_time_summary
 
 T0 = datetime(2026, 1, 1, 10, 0, 0, tzinfo=timezone.utc)
 
@@ -79,19 +74,6 @@ class TestDuration:
 
     def test_compute_duration_mixed_naive_and_aware(self) -> None:
         assert compute_duration(datetime(2026, 1, 1), _at(5)) is None
-
-    @pytest.mark.parametrize(
-        "seconds,expected",
-        [(0, "00:00:00"), (95, "00:01:35"), (252, "00:04:12"), (3661, "01:01:01"), (360000, "100:00:00")],
-    )
-    def test_format_duration(self, seconds, expected) -> None:
-        assert format_duration(timedelta(seconds=seconds)) == expected
-
-    def test_format_duration_rounds_to_nearest_second(self) -> None:
-        assert format_duration(timedelta(seconds=1.6)) == "00:00:02"
-
-    def test_format_duration_none_is_blank(self) -> None:
-        assert format_duration(None) == ""
 
 
 class TestSummary:
@@ -172,16 +154,16 @@ class TestSummary:
         )
         lines = format_execution_time_summary(build_execution_time_summary(run)).splitlines()
         assert lines[0] == "Execution time summary"
-        assert lines[2] == "Suite: FirstChipToolSuite".ljust(40) + "00:04:12"
-        assert lines[3] == "  TC-ACL-2.1".ljust(40) + "00:01:35".ljust(10) + "PASSED"
-        assert lines[-1] == "Total elapsed".ljust(40) + "00:05:20"
+        assert lines[2] == "Suite: FirstChipToolSuite".ljust(40) + "0:04:12"
+        assert lines[3] == "  TC-ACL-2.1".ljust(40) + "0:01:35".ljust(9) + "PASSED"
+        assert lines[-1] == "Total elapsed".ljust(40) + "0:05:20"
 
     def test_long_suite_name_keeps_a_gap_before_the_time(self) -> None:
         name = "Python Testing Suite - Auto commissioning"
         run = _run([_suite(name, 0, [_case("TC_ACE_1_3", 0, m.TestStateEnum.passed, 0, 11)], start=0, end=37)])
         suite_line = format_execution_time_summary(build_execution_time_summary(run)).splitlines()[2]
         assert suite_line.startswith(f"Suite: {name}  ")
-        assert suite_line.endswith("00:00:37")
+        assert suite_line.endswith("0:00:37")
 
 
 class TestReportExecutionTime:
@@ -225,3 +207,15 @@ class TestReportExecutionTime:
         apis.test_run_executions_api.read_test_run_execution_api_v1_test_run_executions__id__get = read_run
         await _report_execution_time(apis, 7, None, show_summary=False)
         read_run.assert_not_called()
+
+
+class TestFormat:
+    def test_over_a_day_uses_timedelta_days_format(self) -> None:
+        run = _run([], start=0, end=90000)
+        assert (
+            format_execution_time_summary(build_execution_time_summary(run)).splitlines()[-1].endswith("1 day, 1:00:00")
+        )
+
+    def test_unknown_duration_is_blank(self) -> None:
+        run = _run([], end=None)
+        assert format_execution_time_summary(build_execution_time_summary(run)).splitlines()[-1] == "Total elapsed"

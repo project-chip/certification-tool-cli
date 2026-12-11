@@ -43,16 +43,6 @@ def compute_duration(started_at: datetime | None, completed_at: datetime | None)
     return duration if duration >= timedelta(0) else None
 
 
-def format_duration(duration: timedelta | None) -> str:
-    """Format a duration as HH:MM:SS (hours may exceed 2 digits); '' when unknown."""
-    if duration is None:
-        return ""
-    total_seconds = round(duration.total_seconds())
-    hours, remainder = divmod(total_seconds, 3600)
-    minutes, seconds = divmod(remainder, 60)
-    return f"{hours:02d}:{minutes:02d}:{seconds:02d}"
-
-
 def _seconds(duration: timedelta | None) -> int | None:
     return None if duration is None else round(duration.total_seconds())
 
@@ -105,7 +95,8 @@ def build_execution_time_summary(run: m.TestRunExecutionWithChildren) -> dict[st
 
 
 def _format_seconds(seconds: int | None) -> str:
-    return format_duration(None if seconds is None else timedelta(seconds=seconds))
+    """Format whole seconds with str(timedelta) (e.g. 0:01:35); '' when unknown."""
+    return "" if seconds is None else str(timedelta(seconds=seconds))
 
 
 def format_execution_time_summary(summary: dict[str, Any]) -> str:
@@ -117,13 +108,21 @@ def format_execution_time_summary(summary: dict[str, Any]) -> str:
     case_labels = [f"  {case['id']}" for suite in summary["test_suites"] for case in suite["test_cases"]]
     width = max([_MIN_LABEL_WIDTH, len("Total elapsed"), *(len(label) + _GAP for label in suite_labels + case_labels)])
 
+    duration_width = (
+        max(
+            (len(_format_seconds(c["duration_seconds"])) for su in summary["test_suites"] for c in su["test_cases"]),
+            default=0,
+        )
+        + _GAP
+    )
+
     title = "Execution time summary"
     lines = [title, "-" * len(title)]
     for suite, suite_label in zip(summary["test_suites"], suite_labels):
         lines.append(f"{suite_label:<{width}}{_format_seconds(suite['duration_seconds'])}".rstrip())
         for case in suite["test_cases"]:
             duration = _format_seconds(case["duration_seconds"])
-            lines.append(f"{'  ' + case['id']:<{width}}{duration:<10}{case['state'].upper()}".rstrip())
+            lines.append(f"{'  ' + case['id']:<{width}}{duration:<{duration_width}}{case['state'].upper()}".rstrip())
     lines.append("-" * len(title))
     lines.append(f"{'Total elapsed':<{width}}{_format_seconds(summary['total_seconds'])}".rstrip())
     return "\n".join(lines)
