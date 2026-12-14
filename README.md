@@ -121,7 +121,7 @@ finish or abort it with `th-cli abort-testing`. See the Side Loading section of 
 
 ### run-tests
 
-Run `th-cli run-tests --tests-list <tests> [--title, -n <title>] [--config, -c <config>] [--pics-config-folder, -p <pics-config-folder>] [--tc-params-file, -m <mapping-file>] [--project-id <ID>] [--no-color] [--no-streaming] [--prompt-timeout <seconds>] [-- <extra-sdk-args>]` to start a new test execution.
+Run `th-cli run-tests --tests-list <tests> [--title, -n <title>] [--config, -c <config>] [--pics-config-folder, -p <pics-config-folder>] [--tc-params-file, -m <mapping-file>] [--project-id <ID>] [--no-color] [--no-streaming] [--prompt-timeout <seconds>] [--no-time-summary] [--timing-json <file>] [-- <extra-sdk-args>]` to start a new test execution.
 
 Required:
 - `--tests-list`: Comma-separated list of test case identifiers (e.g. --tests-list TC-ACE-1.1,TC_ACE_1_3)
@@ -139,6 +139,8 @@ Optional:
 - `--no-color`: Disable all colors from the CLI's output text of this test run execution
 - `--no-streaming`: Disable the real-time log streaming via web browser (enabled by default).
 - `--prompt-timeout`: Override the user-prompt response timeout, in seconds, for this run only (`th_config.prompt_timeout_seconds`).
+- `--time-summary` / `--no-time-summary`: Print (default) or hide the execution time summary shown when the run finishes. It lists the elapsed time (`H:MM:SS`, e.g. `0:01:35`) of each test case, each test suite and the whole run, and is also printed when the run fails or is aborted. Test cases that never started show no time.
+- `--timing-json`: Write the same timing data (per test case, suite and total, in seconds) to a JSON file, for scripts and CI. The file is still written when `--no-time-summary` is used.
 - `-- <extra-sdk-args>`: Pass additional arguments directly to the SDK container Python tests. Use the double dash (`--`) separator followed by any SDK test arguments. These arguments will be added to every Python test execution in the run.
 
 **Example config files:**

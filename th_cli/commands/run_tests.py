@@ -43,6 +43,7 @@ from th_cli.colorize import (
 )
 from th_cli.config import config as th_config
 from th_cli.exceptions import CLIError, handle_api_error, unexpected_error
+from th_cli.execution_time import build_execution_time_summary, format_execution_time_summary
 from th_cli.test_run.camera.two_way_talk_handler import TwoWayTalkHandler
 from th_cli.test_run.websocket import IncompleteTestRunError, TestRunSocket
 from th_cli.utils import (
@@ -203,6 +204,20 @@ class _RunTestsCommand(click.Command):
         "Override the user-prompt response timeout in seconds for this run only " "(th_config.prompt_timeout_seconds)."
     ),
 )
+@click.option(
+    "--time-summary/--no-time-summary",
+    default=True,
+    show_default=True,
+    help=colorize_help(
+        "Print the execution time summary (per test case, suite and overall) at the end of the run. "
+        "--timing-json still writes the file when the summary is hidden."
+    ),
+)
+@click.option(
+    "--timing-json",
+    type=click.Path(file_okay=True, dir_okay=False),
+    help=colorize_help("Write the execution time summary (per test case, suite and overall) to this JSON file."),
+)
 @async_cmd
 @click.pass_context
 async def run_tests(
@@ -216,6 +231,8 @@ async def run_tests(
     no_color: bool = False,
     no_streaming: bool = False,
     prompt_timeout: int | None = None,
+    time_summary: bool = True,
+    timing_json: str | None = None,
 ) -> None:
     """Execute a CLI test run from selected test cases.
 
@@ -227,6 +244,8 @@ async def run_tests(
         pics_config_folder: Optional path to directory containing PICS XML files
         tc_params_file: Optional path to TC parameters mapping JSON file
         project_id: Optional project ID for the test run
+        time_summary: Whether to print the execution time summary at the end
+        timing_json: Optional path to write the execution time summary as JSON
         no_color: Flag to disable colored output
         prompt_timeout: Optional override for the user-prompt response timeout (seconds)
 
@@ -404,7 +423,11 @@ async def run_tests(
         socket_task = asyncio.create_task(socket.connect_websocket())
         new_test_run = await _start_test_run(async_apis, new_test_run)
         socket.run = new_test_run
-        await socket_task
+        try:
+            await socket_task
+        finally:
+            # Also covers aborted/failed runs: print timing for whatever executed.
+            await _report_execution_time(async_apis, new_test_run.id, timing_json, time_summary)
 
         # Defense in depth: connect_websocket() already raises IncompleteTestRunError
         # if the connection dropped before the run reached a terminal state. This
@@ -443,6 +466,30 @@ async def run_tests(
 
     if exit_code:
         ctx.exit(exit_code)
+
+
+async def _report_execution_time(
+    async_apis: AsyncApis, run_id: int, timing_json: str | None = None, show_summary: bool = True
+) -> None:
+    """Print the elapsed-time summary for a finished run (best effort, never raises).
+
+    Timestamps are read from the backend, which records them per run, suite and test case.
+    A failure here must not mask the run's own result or error, so it only warns.
+    """
+    if not (show_summary or timing_json):
+        return  # nothing to print or write, so skip the API call
+    try:
+        read_run = async_apis.test_run_executions_api.read_test_run_execution_api_v1_test_run_executions__id__get
+        summary = build_execution_time_summary(await read_run(id=run_id))
+        if show_summary:
+            click.echo("")
+            click.echo(format_execution_time_summary(summary))
+        if timing_json:
+            with open(timing_json, "w", encoding="utf-8") as f:
+                json.dump(summary, f, indent=JSON_INDENT)
+            click.echo(colorize_key_value("Execution time JSON in", italic(timing_json)))
+    except Exception as e:  # noqa: BLE001 - reporting must not change the run outcome
+        click.echo(colorize_error(f"Could not print execution time summary: {e}"), err=True)
 
 
 async def _get_cli_project(async_apis: AsyncApis, project_id: int | None = None) -> m.Project:
