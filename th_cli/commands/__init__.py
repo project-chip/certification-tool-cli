@@ -18,6 +18,7 @@ from .available_tests import available_tests
 from .doctor import doctor
 from .project import project
 from .rescan_tests import rescan_tests
+from .runner_options import runner_options
 from .run_tests import run_tests
 from .test_run_execution import test_run_execution
 from .test_runner_status import test_runner_status
@@ -28,6 +29,7 @@ __all__ = [
     "doctor",
     "project",
     "rescan_tests",
+    "runner_options",
     "run_tests",
     "test_run_execution",
     "test_runner_status",

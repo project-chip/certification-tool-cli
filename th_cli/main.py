@@ -25,6 +25,7 @@ from th_cli.commands import (
     doctor,
     project,
     rescan_tests,
+    runner_options,
     run_tests,
     test_run_execution,
     test_runner_status,
@@ -84,6 +85,7 @@ root.add_command(available_tests)
 root.add_command(doctor)
 root.add_command(project)
 root.add_command(rescan_tests)
+root.add_command(runner_options)
 root.add_command(run_tests)
 root.add_command(test_run_execution)
 root.add_command(test_runner_status)
