@@ -131,10 +131,11 @@ prefix, as they are passed after `--` in `run-tests` and as `test_parameters` in
 ...
 ```
 
-Use `th-cli runner-options --json` to print the raw API response instead:
+Use `th-cli runner-options --details` to print the full help text of the runner instead, with the description of each
+option, and `th-cli runner-options --json` to print the raw API response:
 
 ```json
-{"available": true, "options": ["int-arg", "timeout"]}
+{"available": true, "options": ["int-arg", "timeout"], "help": "usage: ..."}
 ```
 
 The options are read from the runner inside the SDK container when the backend starts and on `th-cli rescan-tests`, and
