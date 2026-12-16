@@ -25,8 +25,8 @@ from th_cli.commands import (
     doctor,
     project,
     rescan_tests,
-    runner_options,
     run_tests,
+    runner_options,
     test_run_execution,
     test_runner_status,
 )

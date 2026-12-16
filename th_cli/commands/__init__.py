@@ -18,8 +18,8 @@ from .available_tests import available_tests
 from .doctor import doctor
 from .project import project
 from .rescan_tests import rescan_tests
-from .runner_options import runner_options
 from .run_tests import run_tests
+from .runner_options import runner_options
 from .test_run_execution import test_run_execution
 from .test_runner_status import test_runner_status
 
