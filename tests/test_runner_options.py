@@ -16,7 +16,6 @@
 
 """Tests for the runner_options command."""
 
-import json
 from unittest.mock import Mock, patch
 
 import pytest
@@ -53,16 +52,6 @@ class TestRunnerOptionsCommand:
         assert result.output.splitlines() == ["--int-arg", "--timeout"]
         mock_api_client.close.assert_called_once()
 
-    def test_json_prints_the_raw_response(
-        self, cli_runner: CliRunner, mock_sync_apis: Mock, mock_api_client: Mock
-    ) -> None:
-        _api(mock_sync_apis).return_value = api_models.RunnerOptions(available=True, options=["int-arg", "timeout"])
-
-        result = _invoke(cli_runner, mock_sync_apis, mock_api_client, "--json")
-
-        assert result.exit_code == 0
-        assert json.loads(result.output) == {"available": True, "options": ["int-arg", "timeout"], "help": None}
-
     def test_unavailable_warns_and_lists_nothing(
         self, cli_runner: CliRunner, mock_sync_apis: Mock, mock_api_client: Mock
     ) -> None:
@@ -73,14 +62,6 @@ class TestRunnerOptionsCommand:
         assert result.exit_code == 0
         assert UNAVAILABLE_MESSAGE in " ".join(result.output.split())
         assert "--" not in result.output.replace(UNAVAILABLE_MESSAGE, "")
-
-    def test_unavailable_json(self, cli_runner: CliRunner, mock_sync_apis: Mock, mock_api_client: Mock) -> None:
-        _api(mock_sync_apis).return_value = api_models.RunnerOptions(available=False, options=[])
-
-        result = _invoke(cli_runner, mock_sync_apis, mock_api_client, "--json")
-
-        assert result.exit_code == 0
-        assert json.loads(result.output) == {"available": False, "options": [], "help": None}
 
     def test_api_error(self, cli_runner: CliRunner, mock_sync_apis: Mock, mock_api_client: Mock) -> None:
         _api(mock_sync_apis).side_effect = UnexpectedResponse(status_code=500, content=b"boom")

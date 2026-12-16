@@ -132,14 +132,10 @@ prefix, as they are passed after `--` in `run-tests` and as `test_parameters` in
 ```
 
 Use `th-cli runner-options --details` to print the full help text of the runner instead, with the description of each
-option, and `th-cli runner-options --json` to print the raw API response:
-
-```json
-{"available": true, "options": ["int-arg", "timeout"], "help": "usage: ..."}
-```
+option.
 
 The options are read from the runner inside the SDK container when the backend starts and on `th-cli rescan-tests`, and
-cached by the backend. If the cache is unavailable (`available` is `false`), no options are listed and the backend does
+cached by the backend. If the cache is unavailable, a warning is printed, no options are listed and the backend does
 not validate the test parameters of Python tests when a test run is created. Run `th-cli rescan-tests` to refresh it.
 
 Test parameters declared in the `config` section of YAML tests are accepted as well, but are not part of this list.

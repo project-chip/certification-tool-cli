@@ -41,19 +41,12 @@ HELP_UNAVAILABLE_MESSAGE = (
     ),
 )
 @click.option(
-    "--json",
-    "as_json",
-    is_flag=True,
-    default=False,
-    help=colorize_help("Print the raw JSON response"),
-)
-@click.option(
     "--details",
     is_flag=True,
     default=False,
     help=colorize_help("Print the full help text of the runner, with the description of each option"),
 )
-def runner_options(as_json: bool = False, details: bool = False) -> None:
+def runner_options(details: bool = False) -> None:
     """List the options accepted by the SDK Python test runner"""
     client = None
     try:
@@ -63,10 +56,6 @@ def runner_options(as_json: bool = False, details: bool = False) -> None:
 
         if response is None:
             raise CLIError("Server did not return the runner options")
-
-        if as_json:
-            click.echo(response.model_dump_json(indent=2))
-            return
 
         if not response.available:
             # stderr, so that the output can still be piped
