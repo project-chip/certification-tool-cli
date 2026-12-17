@@ -97,8 +97,9 @@ def validate_test_ids(test_ids: str) -> list[str]:
     if not ids:
         raise CLIError("No valid test IDs provided")
 
-    # Validate each test ID format
-    valid_pattern = re.compile(r"^TC[-_][A-Z0-9][A-Z0-9_]{0,19}?([-_\.]\d+){1,3}(-custom)?$")
+    # Validate each test ID format. A test ID may carry a tag after its number, such as the
+    # "_provisional" a Python test is renamed with to keep the TH from selecting it automatically.
+    valid_pattern = re.compile(r"^TC[-_][A-Z0-9][A-Z0-9_]{0,19}?([-_\.]\d+){1,3}([-_][A-Za-z][A-Za-z0-9]*)?(-custom)?$")
 
     invalid_ids = []
     for test_id in ids:
@@ -107,7 +108,8 @@ def validate_test_ids(test_ids: str) -> list[str]:
 
     if invalid_ids:
         raise CLIError(
-            f"Invalid test ID format: {', '.join(invalid_ids)}. " f"Expected format: TC-XXX-1, TC-XXX-1.1 or TC_XXX_1_1"
+            f"Invalid test ID format: {', '.join(invalid_ids)}. "
+            "Expected format: TC-XXX-1, TC-XXX-1.1 or TC_XXX_1_1, optionally followed by a tag such as _provisional"
         )
 
     return ids

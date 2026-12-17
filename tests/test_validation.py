@@ -109,6 +109,26 @@ class TestValidateTestIds:
         result = validate_test_ids("TC-ACE-1.1-custom")
         assert result == ["TC-ACE-1.1-custom"]
 
+    def test_valid_tag_suffix(self):
+        """Test ID with a tag after its number is accepted."""
+        result = validate_test_ids("TC_CNET_4_11_provisional,TC-CNET-4.11-rewrite")
+        assert result == ["TC_CNET_4_11_provisional", "TC-CNET-4.11-rewrite"]
+
+    def test_valid_tag_and_custom_suffix(self):
+        """Test ID with a tag followed by -custom is accepted."""
+        result = validate_test_ids("TC_CNET_4_11_rewrite-custom")
+        assert result == ["TC_CNET_4_11_rewrite-custom"]
+
+    def test_tag_without_separator_raises(self):
+        """A tag attached to the number without a separator is rejected."""
+        with pytest.raises(CLIError, match="Invalid test ID format"):
+            validate_test_ids("TC-ACE-1.1a")
+
+    def test_text_after_custom_suffix_raises(self):
+        """Nothing may follow the -custom suffix."""
+        with pytest.raises(CLIError, match="Invalid test ID format"):
+            validate_test_ids("TC-ACE-1.1-custom-rewrite")
+
     def test_multiple_valid_ids(self):
         """Multiple comma-separated valid IDs are all returned."""
         result = validate_test_ids("TC-ACE-1.1,TC-CC-1.2,TC_ICT_1_1")
