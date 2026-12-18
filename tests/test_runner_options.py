@@ -80,25 +80,3 @@ class TestRunnerOptionsCommand:
         assert result.exit_code == 1
         assert "Could not read the runner options" in result.output
         assert BACKEND_HINT in result.output
-
-    def test_details_prints_the_help_text(
-        self, cli_runner: CliRunner, mock_sync_apis: Mock, mock_api_client: Mock
-    ) -> None:
-        _api(mock_sync_apis).return_value = api_models.RunnerOptions(
-            available=True, options=["timeout"], help="usage: runner\n  --timeout TIMEOUT  seconds to wait\n"
-        )
-
-        result = _invoke(cli_runner, mock_sync_apis, mock_api_client, "--details")
-
-        assert result.exit_code == 0
-        assert result.output == "usage: runner\n  --timeout TIMEOUT  seconds to wait\n"
-
-    def test_details_without_help_text_warns(
-        self, cli_runner: CliRunner, mock_sync_apis: Mock, mock_api_client: Mock
-    ) -> None:
-        _api(mock_sync_apis).return_value = api_models.RunnerOptions(available=True, options=["timeout"], help=None)
-
-        result = _invoke(cli_runner, mock_sync_apis, mock_api_client, "--details")
-
-        assert result.exit_code == 0
-        assert "help text of the SDK test runner is not available" in " ".join(result.output.split())

@@ -26,27 +26,17 @@ UNAVAILABLE_MESSAGE = (
     "The options of the SDK test runner are not available, so the backend does not validate the test "
     "parameters of Python tests. They are read when the backend starts and on 'th-cli rescan-tests'."
 )
-HELP_UNAVAILABLE_MESSAGE = (
-    "The help text of the SDK test runner is not available. It is read when the backend starts "
-    "and on 'th-cli rescan-tests'."
-)
 
 
 @click.command(
-    short_help=colorize_help("List the options accepted by the SDK Python test runner"),
+    short_help=colorize_help("List the global options of the SDK test runner"),
     help=colorize_cmd_help(
         "runner_options",
-        "List the options of the SDK Python test runner, which can be passed after '--' in run-tests "
+        "List the global options of the SDK test runner, which can be passed after '--' in run-tests "
         "or used as test parameters",
     ),
 )
-@click.option(
-    "--details",
-    is_flag=True,
-    default=False,
-    help=colorize_help("Print the full help text of the runner, with the description of each option"),
-)
-def runner_options(details: bool = False) -> None:
+def runner_options() -> None:
     """List the options accepted by the SDK Python test runner"""
     client = None
     try:
@@ -60,13 +50,6 @@ def runner_options(details: bool = False) -> None:
         if not response.available:
             # stderr, so that the output can still be piped
             click.echo(colorize_warning(UNAVAILABLE_MESSAGE), err=True)
-            return
-
-        if details:
-            if response.help:
-                click.echo(response.help.rstrip())
-            else:
-                click.echo(colorize_warning(HELP_UNAVAILABLE_MESSAGE), err=True)
             return
 
         for option in response.options or []:

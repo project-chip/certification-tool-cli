@@ -50,7 +50,7 @@ Commands:
   doctor                      Diagnose problems reaching the backend
   project                     Manage the application projects
   rescan-tests                Rescan available test collections
-  runner-options              List the options accepted by the SDK Python test runner
+  runner-options              List the global options of the SDK test runner
   run-tests                   Create a new test run from selected tests
   test-run-execution          List test run executions and read logs
   test-runner-status          Get the current Matter test runner status
@@ -122,7 +122,7 @@ finish or abort it with `th-cli abort-testing`. See the Side Loading section of 
 
 ### runner-options
 
-Run `th-cli runner-options` to list the options accepted by the SDK Python test runner, one per line with the `--`
+Run `th-cli runner-options` to list the global options of the SDK test runner, one per line with the `--`
 prefix, as they are passed after `--` in `run-tests` and as `test_parameters` in a project or execution configuration:
 
 ```
@@ -131,14 +131,13 @@ prefix, as they are passed after `--` in `run-tests` and as `test_parameters` in
 ...
 ```
 
-Use `th-cli runner-options --details` to print the full help text of the runner instead, with the description of each
-option.
-
 The options are read from the runner inside the SDK container when the backend starts and on `th-cli rescan-tests`, and
 cached by the backend. If the cache is unavailable, a warning is printed, no options are listed and the backend does
 not validate the test parameters of Python tests when a test run is created. Run `th-cli rescan-tests` to refresh it.
 
-Test parameters declared in the `config` section of YAML tests are accepted as well, but are not part of this list.
+These are the options that `test_parameters` is validated against, so a typo can be caught before a run is created. They are
+the same for every test: the parameters of an individual test are not part of this list. Test parameters declared in the
+`config` section of YAML tests are accepted as well, but are not listed either.
 
 ### run-tests
 

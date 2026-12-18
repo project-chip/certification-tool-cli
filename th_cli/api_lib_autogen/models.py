@@ -95,7 +95,6 @@ class ScriptError(BaseModel):
 class RunnerOptions(BaseModel):
     available: Annotated[bool, Field(title="Available")]
     options: Annotated[list[str] | None, Field(title="Options")] = []
-    help: Annotated[str | None, Field(title="Help")] = None
 
 
 class THConfig(BaseModel):
