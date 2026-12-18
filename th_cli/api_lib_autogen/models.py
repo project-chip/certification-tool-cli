@@ -92,6 +92,11 @@ class ScriptError(BaseModel):
     reason: Annotated[str, Field(title="Reason")]
 
 
+class RunnerOptions(BaseModel):
+    available: Annotated[bool, Field(title="Available")]
+    options: Annotated[list[str] | None, Field(title="Options")] = []
+
+
 class THConfig(BaseModel):
     prompt_timeout_seconds: Annotated[int | None, Field(title="Prompt Timeout Seconds")] = 60
     enable_realtime_python_test_logs: Annotated[bool | None, Field(title="Enable Realtime Python Test Logs")] = None

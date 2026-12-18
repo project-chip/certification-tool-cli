@@ -33,6 +33,22 @@ class _TestCollectionsApi:
         """
         return self.api_client.request(type_=m.TestCollections, method="GET", url="/api/v1/test_collections/")
 
+    def _build_for_read_runner_options_api_v1_test_collections_runner_options_get(
+        self,
+    ) -> Coroutine[Any, Any, m.RunnerOptions]:
+        """
+        Retrieve the options accepted by the SDK Python test runner.
+
+        These are the names (without the leading dashes) that can be used as
+        `test_parameters` of Python tests. They are cached when the Python test files
+        are generated (backend startup and rescan). If the cache is unavailable,
+        `available` is false and `options` is empty: the test parameters of Python
+        tests are then not validated when a test run is created.
+        """
+        return self.api_client.request(
+            type_=m.RunnerOptions, method="GET", url="/api/v1/test_collections/runner_options"
+        )
+
     def _build_for_rescan_test_collections_api_v1_test_collections_rescan_post(
         self,
     ) -> Coroutine[Any, Any, m.TestCollections]:
@@ -49,6 +65,12 @@ class AsyncTestCollectionsApi(_TestCollectionsApi):
         """
         return await self._build_for_read_test_collections_api_v1_test_collections__get()
 
+    async def read_runner_options_api_v1_test_collections_runner_options_get(self) -> m.RunnerOptions:
+        """
+        Read Runner Options
+        """
+        return await self._build_for_read_runner_options_api_v1_test_collections_runner_options_get()
+
     async def rescan_test_collections_api_v1_test_collections_rescan_post(self) -> m.TestCollections:
         """
         Rescan Test Collections
@@ -62,6 +84,13 @@ class SyncTestCollectionsApi(_TestCollectionsApi):
         Read Test Collections
         """
         coroutine = self._build_for_read_test_collections_api_v1_test_collections__get()
+        return get_event_loop().run_until_complete(coroutine)
+
+    def read_runner_options_api_v1_test_collections_runner_options_get(self) -> m.RunnerOptions:
+        """
+        Read Runner Options
+        """
+        coroutine = self._build_for_read_runner_options_api_v1_test_collections_runner_options_get()
         return get_event_loop().run_until_complete(coroutine)
 
     def rescan_test_collections_api_v1_test_collections_rescan_post(self) -> m.TestCollections:

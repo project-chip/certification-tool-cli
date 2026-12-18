@@ -50,6 +50,7 @@ Commands:
   doctor                      Diagnose problems reaching the backend
   project                     Manage the application projects
   rescan-tests                Rescan available test collections
+  runner-options              List the global options of the SDK test runner
   run-tests                   Create a new test run from selected tests
   test-run-execution          List test run executions and read logs
   test-runner-status          Get the current Matter test runner status
@@ -118,6 +119,25 @@ with the reason, and the Python files added, modified or removed in the *custom*
 
 The rescan cannot run while a test is executing: the command fails with `Test Engine is busy.`, so wait for the run to
 finish or abort it with `th-cli abort-testing`. See the Side Loading section of the Matter TH User Guide for details.
+
+### runner-options
+
+Run `th-cli runner-options` to list the global options of the SDK test runner, one per line with the `--`
+prefix, as they are passed after `--` in `run-tests` and as `test_parameters` in a project or execution configuration:
+
+```
+--int-arg
+--timeout
+...
+```
+
+The options are read from the runner inside the SDK container when the backend starts and on `th-cli rescan-tests`, and
+cached by the backend. If the cache is unavailable, a warning is printed, no options are listed and the backend does
+not validate the test parameters of Python tests when a test run is created. Run `th-cli rescan-tests` to refresh it.
+
+These are the options that `test_parameters` is validated against, so a typo can be caught before a run is created. They are
+the same for every test: the parameters of an individual test are not part of this list. Test parameters declared in the
+`config` section of YAML tests are accepted as well, but are not listed either.
 
 ### run-tests
 
