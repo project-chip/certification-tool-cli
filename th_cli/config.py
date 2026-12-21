@@ -17,7 +17,6 @@ import contextlib
 import io
 import json
 import sys
-from enum import Enum
 from pathlib import Path
 
 from pydantic import BaseModel
@@ -170,16 +169,6 @@ except ConfigurationError as e:
     # `th-cli doctor` loads the config itself so it can report this error.
     config = Config(**get_default_config())
 
-
-class PairingMode(str, Enum):
-    BLE_WIFI = "ble-wifi"
-    BLE_THREAD = "ble-thread"
-    WIFIPAF_WIFI = "wifipaf-wifi"
-    NFC_THREAD = "nfc-thread"
-    ONNETWORK = "onnetwork"
-
-
-VALID_PAIRING_MODES = {mode.value for mode in PairingMode}
 
 ATTRIBUTE_MAPPING: dict[str, tuple[str, ...]] = {
     # Thread dataset attributes
