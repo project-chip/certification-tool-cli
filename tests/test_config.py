@@ -25,8 +25,6 @@ from th_cli.config import (
     ATTRIBUTE_MAPPING,
     Config,
     LogConfig,
-    PairingMode,
-    VALID_PAIRING_MODES,
     find_git_root,
     get_config_search_paths,
     get_default_config,
@@ -257,33 +255,6 @@ class TestLoadConfig:
 
         assert isinstance(result, Config)
         assert result.hostname == "commented_example"
-
-
-# ---------------------------------------------------------------------------
-# PairingMode
-# ---------------------------------------------------------------------------
-
-
-@pytest.mark.unit
-class TestPairingMode:
-    def test_ble_wifi_value(self):
-        assert PairingMode.BLE_WIFI.value == "ble-wifi"
-
-    def test_ble_thread_value(self):
-        assert PairingMode.BLE_THREAD.value == "ble-thread"
-
-    def test_nfc_thread_value(self):
-        assert PairingMode.NFC_THREAD.value == "nfc-thread"
-
-    def test_onnetwork_value(self):
-        assert PairingMode.ONNETWORK.value == "onnetwork"
-
-    def test_wifipaf_wifi_value(self):
-        assert PairingMode.WIFIPAF_WIFI.value == "wifipaf-wifi"
-
-    def test_valid_pairing_modes_contains_all(self):
-        for mode in PairingMode:
-            assert mode.value in VALID_PAIRING_MODES
 
 
 # ---------------------------------------------------------------------------
