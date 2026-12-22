@@ -342,7 +342,11 @@ def _generate_parameters(
 
     lines: List[str] = []
     for test_case in with_parameters:
-        lines.append(f"{_style(test_case['id'], test_case_color, bold=True)}  {test_case['title']}")
+        heading = _style(test_case["id"], test_case_color, bold=True)
+        # The title is the same name as the ID for most tests (TC-ACE-1.1, or TC-ACE-2.1 for TC_ACE_2_1)
+        if _normalize_test_id(test_case["title"]) != _normalize_test_id(test_case["id"]):
+            heading += f"  {test_case['title']}"
+        lines.append(heading)
         lines.append(f"  {_label('Collection:')} {test_case['collection']}")
         lines.append(f"  {_label('Suite:')}      {_style(test_case['suite'], suite_color)}")
         lines.append(f"  {_label('Parameters:')}")

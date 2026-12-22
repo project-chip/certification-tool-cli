@@ -994,3 +994,39 @@ class TestAvailableTestsParametersProjectConfig:
 
         assert result.exit_code == 0
         assert "\x1b[" not in result.output
+
+    def test_title_is_shown_only_when_it_differs_from_the_id(self, cli_runner: CliRunner, mock_sync_apis: Mock) -> None:
+        def case(public_id: str, title: str) -> api_models.TestCase:
+            return api_models.TestCase(
+                metadata=api_models.TestMetadata(public_id=public_id, version="1", title=title, description="d"),
+                parameters=[api_models.TestParameter(name="p", default=1, type="int")],
+            )
+
+        cases = {
+            "TC-ACE-1.1": case("TC-ACE-1.1", "TC-ACE-1.1"),  # YAML: the title is the ID
+            "TC_ACE_2_1": case("TC_ACE_2_1", "TC-ACE-2.1"),  # Python: the same name, other separators
+            "TC-CC-1.1": case("TC-CC-1.1", "Color Control test"),  # a real title
+        }
+        collections = api_models.TestCollections(
+            test_collections={
+                "SDK YAML Tests": api_models.TestCollection(
+                    name="SDK YAML Tests",
+                    path="/p",
+                    test_suites={
+                        "S": api_models.TestSuite(
+                            metadata=api_models.TestMetadata(public_id="S", version="1", title="S", description="d"),
+                            test_cases=cases,
+                        )
+                    },
+                )
+            }
+        )
+        api = mock_sync_apis.test_collections_api.read_test_collections_api_v1_test_collections__get
+        api.return_value = collections
+        with patch("th_cli.commands.available_tests.SyncApis", return_value=mock_sync_apis):
+            result = cli_runner.invoke(available_tests, ["--parameters"])
+
+        lines = result.output.splitlines()
+        assert "TC-ACE-1.1" in lines
+        assert "TC_ACE_2_1" in lines
+        assert "TC-CC-1.1  Color Control test" in lines
