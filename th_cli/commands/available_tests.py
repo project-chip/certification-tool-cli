@@ -139,7 +139,7 @@ def available_tests(
 
             # Generate content based on formatting option
             if parameters:
-                content_lines = _generate_parameters(test_cases, cluster, list_without_parameters=bool(tests_list))
+                content_lines = _generate_parameters(test_cases, cluster, selected_by_id=bool(tests_list))
             elif tests_list and not (group_by_cluster or compact or cluster):
                 content_lines = _generate_detailed_info(test_cases, "Selected Test Cases")
             elif group_by_cluster:
@@ -240,38 +240,98 @@ def _format_parameter_value(value: Any) -> str:
     return "-" if value is None else jsonlib.dumps(value)
 
 
+# SDK runner argument that passes a Python test parameter of each type, as NAME:VALUE
+_TYPED_ARGUMENTS = {"bool": "bool-arg", "int": "int-arg", "float": "float-arg", "string": "string-arg"}
+
+
+def _is_python_test(test_case: Dict[str, Any]) -> bool:
+    """Python tests are in the collections named "... Python Tests", YAML tests in "... YAML Tests"."""
+    return "python" in test_case["collection"].lower()
+
+
+def _build_test_parameters(test_cases: List[Dict[str, Any]]) -> Tuple[Dict[str, Any], List[str]]:
+    """Build the test_parameters of a project config that sets the parameters of these test cases.
+
+    YAML parameters are keys of their own. Python parameters are passed to the SDK test runner through
+    its typed arguments (e.g. "int-arg": "NAME:5 OTHER:7"). Parameters that have no default to start from,
+    or whose type has no typed argument (json), are not included, and their names are returned instead.
+    """
+    test_parameters: Dict[str, Any] = {}
+    typed_pairs: Dict[str, Dict[str, str]] = {}
+    not_included: List[str] = []
+
+    for test_case in test_cases:
+        for parameter in test_case["parameters"]:
+            name, default = parameter["name"], parameter["default"]
+            if default is None:
+                not_included.append(name)
+            elif not _is_python_test(test_case):
+                test_parameters[name] = default
+            elif (flag := _TYPED_ARGUMENTS.get(parameter["type"] or "")) is not None:
+                value = str(default).lower() if isinstance(default, bool) else str(default)
+                typed_pairs.setdefault(flag, {})[name] = f"{name}:{value}"
+            else:
+                not_included.append(name)
+
+    for flag, pairs in typed_pairs.items():
+        test_parameters[flag] = " ".join(pairs.values())
+    return test_parameters, sorted(set(not_included))
+
+
+def _generate_test_parameters_snippet(test_cases: List[Dict[str, Any]]) -> List[str]:
+    """Show how to set the parameters of these test cases in the project config."""
+    test_parameters, not_included = _build_test_parameters(test_cases)
+    lines = ["Project config (test_parameters, with the defaults as values):"]
+    if test_parameters:
+        lines.extend(jsonlib.dumps({"test_parameters": test_parameters}, indent=2).splitlines())
+    if not_included:
+        lines.append(
+            f"Not included, set them yourself: {', '.join(not_included)}. A Python parameter is passed as "
+            "NAME:<value> in the typed argument that matches its type (bool-arg, int-arg, float-arg, "
+            "string-arg, hex-arg or json-arg)."
+        )
+    lines.append("test_parameters is one dictionary for the whole run, so tests that share a name share the value.")
+    return lines
+
+
 def _generate_parameters(
-    test_cases: List[Dict[str, Any]], cluster: Optional[str] = None, list_without_parameters: bool = False
+    test_cases: List[Dict[str, Any]], cluster: Optional[str] = None, selected_by_id: bool = False
 ) -> List[str]:
     """List the parameters of the test cases that accept any: name, type and default.
 
-    When the test cases were picked by ID, list_without_parameters also names the ones that accept none,
-    so a picked test is never silently missing from the output.
+    When the test cases were picked by ID (selected_by_id), also name the ones that accept none, so a picked
+    test is never silently missing from the output, and show how to set the parameters in the project config.
     """
     with_parameters = [test_case for test_case in test_cases if test_case["parameters"]]
     without_parameters = [test_case["id"] for test_case in test_cases if not test_case["parameters"]]
     scope = f" for cluster {cluster.upper()}" if cluster else ""
     if not with_parameters:
-        if list_without_parameters:
+        if selected_by_id:
             return [f"No parameters: {', '.join(without_parameters)}"]
         return [f"No test cases with parameters found{scope}."]
 
     lines: List[str] = []
     for test_case in with_parameters:
         lines.append(f"{test_case['id']}  {test_case['title']}")
+        lines.append(f"  Collection: {test_case['collection']}")
+        lines.append(f"  Suite:      {test_case['suite']}")
+        lines.append("  Parameters:")
         parameters = test_case["parameters"]
         name_width = max(len(parameter["name"]) for parameter in parameters)
         type_width = max(len(parameter["type"] or "-") for parameter in parameters)
         for parameter in parameters:
             lines.append(
-                f"  {parameter['name'].ljust(name_width)}  {(parameter['type'] or '-').ljust(type_width)}  "
+                f"    {parameter['name'].ljust(name_width)}  {(parameter['type'] or '-').ljust(type_width)}  "
                 f"default: {_format_parameter_value(parameter['default'])}"
             )
         lines.append("")
 
-    if list_without_parameters and without_parameters:
+    if selected_by_id and without_parameters:
         lines.append(f"No parameters: {', '.join(without_parameters)}")
     lines.append(f"Test cases with parameters{scope}: {len(with_parameters)} of {len(test_cases)}")
+    if selected_by_id:
+        lines.append("")
+        lines.extend(_generate_test_parameters_snippet(with_parameters))
     return lines
 
 

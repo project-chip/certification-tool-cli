@@ -15,6 +15,7 @@
 #
 """Tests for the available_tests command."""
 
+import json
 import re
 from unittest.mock import Mock, patch
 
@@ -848,3 +849,105 @@ class TestAvailableTestsParameters:
             cli_runner.invoke(available_tests, ["--parameters"])
 
         mock_pager.assert_called_once()
+
+
+def _mixed_collections() -> api_models.TestCollections:
+    """A YAML and a Python test, each in a collection named like the real ones."""
+
+    def case(public_id: str, parameters: list) -> api_models.TestCase:
+        return api_models.TestCase(
+            metadata=api_models.TestMetadata(public_id=public_id, version="1", title=public_id, description="d"),
+            parameters=parameters,
+        )
+
+    def collection(name: str, suite: str, cases: dict) -> api_models.TestCollection:
+        return api_models.TestCollection(
+            name=name,
+            path="/p",
+            test_suites={
+                suite: api_models.TestSuite(
+                    metadata=api_models.TestMetadata(public_id=suite, version="1", title=suite, description="d"),
+                    test_cases=cases,
+                )
+            },
+        )
+
+    param = api_models.TestParameter
+    return api_models.TestCollections(
+        test_collections={
+            "SDK YAML Tests": collection(
+                "SDK YAML Tests",
+                "FirstChipToolSuite",
+                {
+                    "TC-ACE-1.1": case(
+                        "TC-ACE-1.1",
+                        [
+                            param(name="nodeId", default=305414945, type="int"),
+                            param(name="cluster", default="Access Control", type="string"),
+                            param(name="no_default"),
+                        ],
+                    )
+                },
+            ),
+            "SDK Python Tests": collection(
+                "SDK Python Tests",
+                "Python Testing Suite - No auto commissioning",
+                {
+                    "TC_X_1_1": case(
+                        "TC_X_1_1",
+                        [
+                            param(name="PIXIT.A", default=False, type="bool"),
+                            param(name="PIXIT.B", default=3, type="int"),
+                            param(name="PIXIT.C", default=7, type="int"),
+                            param(name="PIXIT.J", default=[1], type="json"),
+                        ],
+                    )
+                },
+            ),
+        }
+    )
+
+
+@pytest.mark.unit
+@pytest.mark.cli
+class TestAvailableTestsParametersProjectConfig:
+    """The suite of each test and how to set its parameters in the project config."""
+
+    def _output(self, cli_runner: CliRunner, mock_sync_apis: Mock, args: list[str]) -> str:
+        api = mock_sync_apis.test_collections_api.read_test_collections_api_v1_test_collections__get
+        api.return_value = _mixed_collections()
+        with patch("th_cli.commands.available_tests.SyncApis", return_value=mock_sync_apis):
+            result = cli_runner.invoke(available_tests, args)
+        assert result.exit_code == 0, result.output
+        return result.output
+
+    def test_shows_collection_and_suite_of_each_test(self, cli_runner: CliRunner, mock_sync_apis: Mock) -> None:
+        output = self._output(cli_runner, mock_sync_apis, ["--parameters"])
+
+        assert "Collection: SDK YAML Tests" in output
+        assert "Suite:      FirstChipToolSuite" in output
+        assert "Collection: SDK Python Tests" in output
+        assert "Suite:      Python Testing Suite - No auto commissioning" in output
+
+    def test_project_config_snippet_for_yaml_and_python_tests(
+        self, cli_runner: CliRunner, mock_sync_apis: Mock
+    ) -> None:
+        output = self._output(cli_runner, mock_sync_apis, ["--parameters", "-t", "TC-ACE-1.1,TC_X_1_1"])
+
+        # YAML parameters are keys of their own; Python ones go through the typed runner arguments
+        snippet = json.loads(output[output.index("{") : output.rindex("}") + 1])
+        assert snippet == {
+            "test_parameters": {
+                "nodeId": 305414945,
+                "cluster": "Access Control",
+                "bool-arg": "PIXIT.A:false",
+                "int-arg": "PIXIT.B:3 PIXIT.C:7",
+            }
+        }
+        # Parameters that cannot be given a value are named instead
+        assert "Not included, set them yourself: PIXIT.J, no_default" in output
+
+    def test_no_project_config_snippet_without_tests_list(self, cli_runner: CliRunner, mock_sync_apis: Mock) -> None:
+        output = self._output(cli_runner, mock_sync_apis, ["--parameters"])
+
+        assert "Project config" not in output
