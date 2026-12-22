@@ -15,6 +15,7 @@
 #
 import json as jsonlib
 import re
+import shutil
 import textwrap
 from collections import defaultdict
 from typing import Any, Dict, List, Optional, Tuple
@@ -152,9 +153,13 @@ def available_tests(
             if unmatched_ids:
                 content_lines = [f"No matching test case found for: {', '.join(unmatched_ids)}", ""] + content_lines
 
-            # Display with Click's echo_via_pager
             content = "\n".join(content_lines)
-            click.echo_via_pager(content)
+            if (parameters or tests_list) and _fits_on_screen(content):
+                # Short results are printed directly: a pager can clear them from the screen on exit
+                click.echo(content)
+            else:
+                # Display with Click's echo_via_pager
+                click.echo_via_pager(content)
         else:
             # Original behavior - full output (YAML or JSON) with pagination
             if json:
@@ -223,6 +228,11 @@ def _generate_grouped_by_cluster(test_cases: List[Dict[str, str]]) -> List[str]:
             lines.append("  " + _format_test_ids_line(test_ids_batch))
 
     return lines
+
+
+def _fits_on_screen(content: str) -> bool:
+    """True when the content leaves room for the prompt, so it needs no pager."""
+    return content.count("\n") + 1 < shutil.get_terminal_size().lines
 
 
 def _format_parameter_value(value: Any) -> str:

@@ -821,3 +821,30 @@ class TestAvailableTestsParameters:
             "TC-ACE-1.10",
             "TC-ACE-2.1",
         ]
+
+    def test_short_parameters_output_is_printed_without_the_pager(
+        self, cli_runner: CliRunner, mock_sync_apis: Mock
+    ) -> None:
+        api = mock_sync_apis.test_collections_api.read_test_collections_api_v1_test_collections__get
+        api.return_value = _collections_with_parameters()
+        with (
+            patch("th_cli.commands.available_tests.SyncApis", return_value=mock_sync_apis),
+            patch("click.echo_via_pager") as mock_pager,
+        ):
+            result = cli_runner.invoke(available_tests, ["--parameters", "-t", "TC-ACE-1.2"])
+
+        assert result.exit_code == 0
+        assert "No parameters: TC-ACE-1.2" in result.output
+        mock_pager.assert_not_called()
+
+    def test_long_parameters_output_still_uses_the_pager(self, cli_runner: CliRunner, mock_sync_apis: Mock) -> None:
+        api = mock_sync_apis.test_collections_api.read_test_collections_api_v1_test_collections__get
+        api.return_value = _collections_with_parameters()
+        with (
+            patch("th_cli.commands.available_tests.SyncApis", return_value=mock_sync_apis),
+            patch("th_cli.commands.available_tests.shutil.get_terminal_size", return_value=Mock(lines=5)),
+            patch("click.echo_via_pager") as mock_pager,
+        ):
+            cli_runner.invoke(available_tests, ["--parameters"])
+
+        mock_pager.assert_called_once()
