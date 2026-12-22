@@ -65,6 +65,10 @@ Options:
 - `--compact`: Show test IDs only, 4 per line.
 - `--cluster <name>`: Filter by cluster name (e.g. `--cluster ACE`, `CADMIN`, `CC`).
 - `--group-by-cluster`: Group test cases by cluster, 4 per line.
+- `--tests-list <ids>`, `-t <ids>`: Only these test cases, as a comma-separated list, in the same format as
+  `run-tests` (e.g. `-t TC-ACE-1.1,TC_ACE_1_3`; case, `-`, `_` and `.` are interchangeable). On its own it shows
+  the details of those tests; combine it with `--parameters` to see their parameters. IDs that match nothing are
+  reported, and the command fails when none match.
 - `--parameters`: Show the parameters of the test cases that accept any, with their type and default value. Combine
   with `--cluster` to narrow the list (e.g. `th-cli available-tests --parameters --cluster ACE`). `--json` and the
   default YAML output also include a `parameters` list for every test case.

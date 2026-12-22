@@ -17,7 +17,7 @@ import json as jsonlib
 import re
 import textwrap
 from collections import defaultdict
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 import click
 import yaml
@@ -83,6 +83,16 @@ def _format_test_ids_line(test_ids: List[str]) -> str:
     help=colorize_help("Group test cases by cluster, 4 per line"),
 )
 @click.option(
+    "--tests-list",
+    "-t",
+    type=str,
+    required=False,
+    help=colorize_help(
+        "Only these test cases, as a comma-separated list. For example: TC-ACE-1.1,TC_ACE_1_3. "
+        "Same format as run-tests; combine with --parameters to see their parameters"
+    ),
+)
+@click.option(
     "--parameters",
     is_flag=True,
     default=False,
@@ -96,6 +106,7 @@ def available_tests(
     compact: bool = False,
     cluster: Optional[str] = None,
     group_by_cluster: bool = False,
+    tests_list: Optional[str] = None,
     parameters: bool = False,
 ) -> None:
     """Get a list of the available test cases"""
@@ -109,7 +120,7 @@ def available_tests(
             raise CLIError("Server did not return test_collection")
 
         # Check if any custom formatting options are used
-        has_custom_formatting = compact or cluster or group_by_cluster or parameters
+        has_custom_formatting = compact or cluster or group_by_cluster or parameters or tests_list
 
         if has_custom_formatting:
             test_cases = _extract_test_cases(test_collections)
@@ -118,9 +129,18 @@ def available_tests(
             if cluster:
                 test_cases = _filter_by_cluster(test_cases, cluster)
 
+            # Filter by test IDs if specified
+            unmatched_ids: List[str] = []
+            if tests_list:
+                test_cases, unmatched_ids = _filter_by_test_ids(test_cases, tests_list)
+                if not test_cases:
+                    raise CLIError(f"No matching test case found for: {', '.join(unmatched_ids)}")
+
             # Generate content based on formatting option
             if parameters:
-                content_lines = _generate_parameters(test_cases, cluster)
+                content_lines = _generate_parameters(test_cases, cluster, list_without_parameters=bool(tests_list))
+            elif tests_list and not (group_by_cluster or compact or cluster):
+                content_lines = _generate_detailed_info(test_cases, "Selected Test Cases")
             elif group_by_cluster:
                 content_lines = _generate_grouped_by_cluster(test_cases)
             elif compact:
@@ -128,6 +148,9 @@ def available_tests(
             elif cluster:
                 # When filtering by cluster, show detailed information
                 content_lines = _generate_detailed_cluster_info(test_cases, cluster)
+
+            if unmatched_ids:
+                content_lines = [f"No matching test case found for: {', '.join(unmatched_ids)}", ""] + content_lines
 
             # Display with Click's echo_via_pager
             content = "\n".join(content_lines)
@@ -207,11 +230,20 @@ def _format_parameter_value(value: Any) -> str:
     return "-" if value is None else jsonlib.dumps(value)
 
 
-def _generate_parameters(test_cases: List[Dict[str, Any]], cluster: Optional[str] = None) -> List[str]:
-    """List the parameters of the test cases that accept any: name, type and default."""
+def _generate_parameters(
+    test_cases: List[Dict[str, Any]], cluster: Optional[str] = None, list_without_parameters: bool = False
+) -> List[str]:
+    """List the parameters of the test cases that accept any: name, type and default.
+
+    When the test cases were picked by ID, list_without_parameters also names the ones that accept none,
+    so a picked test is never silently missing from the output.
+    """
     with_parameters = [test_case for test_case in test_cases if test_case["parameters"]]
+    without_parameters = [test_case["id"] for test_case in test_cases if not test_case["parameters"]]
     scope = f" for cluster {cluster.upper()}" if cluster else ""
     if not with_parameters:
+        if list_without_parameters:
+            return [f"No parameters: {', '.join(without_parameters)}"]
         return [f"No test cases with parameters found{scope}."]
 
     lines: List[str] = []
@@ -227,6 +259,8 @@ def _generate_parameters(test_cases: List[Dict[str, Any]], cluster: Optional[str
             )
         lines.append("")
 
+    if list_without_parameters and without_parameters:
+        lines.append(f"No parameters: {', '.join(without_parameters)}")
     lines.append(f"Test cases with parameters{scope}: {len(with_parameters)} of {len(test_cases)}")
     return lines
 
@@ -236,9 +270,14 @@ def _generate_detailed_cluster_info(test_cases: List[Dict[str, str]], cluster_na
     if not test_cases:
         return [f"No test cases found for cluster: {cluster_name}"]
 
+    return _generate_detailed_info(test_cases, f"Test Cases for Cluster: {cluster_name.upper()}")
+
+
+def _generate_detailed_info(test_cases: List[Dict[str, str]], heading: str) -> List[str]:
+    """Generate detailed information for a list of test cases, under a heading."""
     lines = []
-    lines.append(f"Test Cases for Cluster: {cluster_name.upper()}")
-    lines.append("=" * (len(f"Test Cases for Cluster: {cluster_name.upper()}")))
+    lines.append(heading)
+    lines.append("=" * len(heading))
     lines.append("")
 
     for test_case in test_cases:
@@ -283,7 +322,30 @@ def _extract_test_cases(test_collections: Any) -> List[Dict[str, Any]]:
                 }
                 test_cases.append(test_info)
 
-    return sorted(test_cases, key=lambda x: x["id"])
+    return sorted(test_cases, key=lambda x: _natural_sort_key(x["id"]))
+
+
+def _natural_sort_key(test_id: str) -> Tuple[Tuple[Tuple[int, Any], ...], str]:
+    """Sort key that orders test IDs by their numbers, so 1.2 comes before 1.10.
+
+    The separators are ignored, so TC-ACE-1.1 and TC_ACE_1_1 sort together. The ID itself
+    breaks ties.
+    """
+    tokens = re.findall(r"\d+|[A-Za-z]+", test_id)
+    return tuple((0, int(t)) if t.isdigit() else (1, t.lower()) for t in tokens), test_id
+
+
+def _normalize_test_id(test_id: str) -> str:
+    """Normalize a test ID the way run-tests does: -, _ and . are equivalent, case is ignored."""
+    return test_id.strip().replace("-", "_").replace(".", "_").upper()
+
+
+def _filter_by_test_ids(test_cases: List[Dict[str, Any]], tests_list: str) -> Tuple[List[Dict[str, Any]], List[str]]:
+    """Keep the test cases named in a comma-separated list. Also returns the IDs that matched nothing."""
+    requested = {_normalize_test_id(i): i.strip() for i in tests_list.split(",") if i.strip()}
+    matched = [tc for tc in test_cases if _normalize_test_id(tc["id"]) in requested]
+    found = {_normalize_test_id(tc["id"]) for tc in matched}
+    return matched, [original for key, original in requested.items() if key not in found]
 
 
 def _extract_cluster_from_test_id(test_id: str) -> str:

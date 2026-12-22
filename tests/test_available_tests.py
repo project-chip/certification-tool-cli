@@ -749,3 +749,75 @@ class TestAvailableTestsParameters:
 
         assert test_cases["TC-CC-1.2"]["parameters"] == []
         assert test_cases["TC-CC-1.1"]["parameters"] == [{"name": "PIXIT.FLAG", "type": "bool", "default": False}]
+
+    def test_tests_list_shows_parameters_of_the_selected_tests(
+        self, cli_runner: CliRunner, mock_sync_apis: Mock
+    ) -> None:
+        output = self._invoke(cli_runner, mock_sync_apis, ["--parameters", "--tests-list", "tc_cc_1_1"])
+
+        assert "TC-CC-1.1" in output
+        assert "PIXIT.FLAG" in output
+        assert "TC-ACE-1.1" not in output
+
+    def test_tests_list_names_selected_tests_without_parameters(
+        self, cli_runner: CliRunner, mock_sync_apis: Mock
+    ) -> None:
+        output = self._invoke(cli_runner, mock_sync_apis, ["--parameters", "-t", "TC-ACE-1.1,TC-ACE-1.2"])
+
+        assert "nodeId" in output
+        assert "No parameters: TC-ACE-1.2" in output
+
+        only_empty = self._invoke(cli_runner, mock_sync_apis, ["--parameters", "-t", "TC-ACE-1.2"])
+        assert "No parameters: TC-ACE-1.2" in only_empty
+
+    def test_tests_list_reports_unmatched_ids(self, cli_runner: CliRunner, mock_sync_apis: Mock) -> None:
+        output = self._invoke(cli_runner, mock_sync_apis, ["--parameters", "-t", "TC-CC-1.1,TC-NOPE-9.9"])
+
+        assert "No matching test case found for: TC-NOPE-9.9" in output
+        assert "PIXIT.FLAG" in output
+
+    def test_tests_list_fails_when_nothing_matches(self, cli_runner: CliRunner, mock_sync_apis: Mock) -> None:
+        api = mock_sync_apis.test_collections_api.read_test_collections_api_v1_test_collections__get
+        api.return_value = _collections_with_parameters()
+        with patch("th_cli.commands.available_tests.SyncApis", return_value=mock_sync_apis):
+            result = cli_runner.invoke(available_tests, ["--parameters", "-t", "TC-NOPE-9.9"])
+
+        assert result.exit_code != 0
+        assert "No matching test case found for: TC-NOPE-9.9" in result.output
+
+    def test_tests_list_alone_shows_test_details(self, cli_runner: CliRunner, mock_sync_apis: Mock) -> None:
+        output = self._invoke(cli_runner, mock_sync_apis, ["-t", "TC-ACE-1.1"])
+
+        assert "Selected Test Cases" in output
+        assert "ID: TC-ACE-1.1" in output
+        assert "TC-CC-1.1" not in output
+
+    def test_test_cases_are_sorted_by_number_not_by_text(self) -> None:
+        def case(public_id: str) -> api_models.TestCase:
+            return api_models.TestCase(
+                metadata=api_models.TestMetadata(public_id=public_id, version="1", title=public_id, description="d")
+            )
+
+        ids = ["TC-ACE-1.10", "TC_ACE_1_2", "TC-ACE-1.1", "TC-ACE-2.1", "TC-ABC-9.9"]
+        collections = api_models.TestCollections(
+            test_collections={
+                "C": api_models.TestCollection(
+                    name="C",
+                    path="/p",
+                    test_suites={
+                        "S": api_models.TestSuite(
+                            metadata=api_models.TestMetadata(public_id="S", version="1", title="S", description="d"),
+                            test_cases={i: case(i) for i in ids},
+                        )
+                    },
+                )
+            }
+        )
+
+        assert [tc["id"] for tc in _extract_test_cases(collections)] == [
+            "TC-ABC-9.9",
+            "TC-ACE-1.1",
+            "TC_ACE_1_2",
+            "TC-ACE-1.10",
+            "TC-ACE-2.1",
+        ]
