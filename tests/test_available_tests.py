@@ -15,6 +15,7 @@
 #
 """Tests for the available_tests command."""
 
+import re
 from unittest.mock import Mock, patch
 
 import pytest
@@ -645,3 +646,106 @@ class TestAvailableTestsCommand:
         assert "Collection:" in call_content
         assert "Suite:" in call_content
         assert "Total test cases found:" in call_content
+
+
+def _collections_with_parameters() -> api_models.TestCollections:
+    """Collections where only some test cases accept parameters."""
+
+    def case(public_id: str, parameters: list | None) -> api_models.TestCase:
+        return api_models.TestCase(
+            metadata=api_models.TestMetadata(
+                public_id=public_id, version="1.0", title=f"Title {public_id}", description="Description"
+            ),
+            parameters=parameters,
+        )
+
+    return api_models.TestCollections(
+        test_collections={
+            "SDK Tests": api_models.TestCollection(
+                name="SDK Tests",
+                path="/path/to/tests",
+                test_suites={
+                    "Suite": api_models.TestSuite(
+                        metadata=api_models.TestMetadata(
+                            public_id="Suite", version="1.0", title="Suite", description="Suite"
+                        ),
+                        test_cases={
+                            "TC-ACE-1.1": case(
+                                "TC-ACE-1.1",
+                                [
+                                    api_models.TestParameter(name="nodeId", default=305419896, type="node_id"),
+                                    api_models.TestParameter(name="label", default="abc", type="string"),
+                                    api_models.TestParameter(name="PIXIT.NO_DEFAULT"),
+                                ],
+                            ),
+                            "TC-ACE-1.2": case("TC-ACE-1.2", []),
+                            "TC-CC-1.1": case(
+                                "TC-CC-1.1",
+                                [api_models.TestParameter(name="PIXIT.FLAG", default=False, type="bool")],
+                            ),
+                            # A backend without the field sends no parameters at all
+                            "TC-CC-1.2": case("TC-CC-1.2", None),
+                        },
+                    )
+                },
+            )
+        }
+    )
+
+
+@pytest.mark.unit
+@pytest.mark.cli
+class TestAvailableTestsParameters:
+    """Tests for the --parameters option of available-tests."""
+
+    def _invoke(self, cli_runner: CliRunner, mock_sync_apis: Mock, args: list[str]) -> str:
+        api = mock_sync_apis.test_collections_api.read_test_collections_api_v1_test_collections__get
+        api.return_value = _collections_with_parameters()
+        with patch("th_cli.commands.available_tests.SyncApis", return_value=mock_sync_apis):
+            result = cli_runner.invoke(available_tests, args)
+        assert result.exit_code == 0, result.output
+        return result.output
+
+    def test_lists_name_type_and_default_of_tests_with_parameters(
+        self, cli_runner: CliRunner, mock_sync_apis: Mock
+    ) -> None:
+        output = self._invoke(cli_runner, mock_sync_apis, ["--parameters"])
+
+        assert "TC-ACE-1.1  Title TC-ACE-1.1" in output
+        assert "nodeId" in output and "node_id" in output and "default: 305419896" in output
+        # Strings are quoted and booleans are JSON, so they can be copied into a test_parameters file
+        assert 'default: "abc"' in output
+        assert "PIXIT.FLAG" in output and "default: false" in output
+        # No type and no default are shown as "-"
+        assert re.search(r"PIXIT\.NO_DEFAULT\s+-\s+default: -", output)
+        assert "Test cases with parameters: 2 of 4" in output
+
+    def test_leaves_out_tests_without_parameters(self, cli_runner: CliRunner, mock_sync_apis: Mock) -> None:
+        output = self._invoke(cli_runner, mock_sync_apis, ["--parameters"])
+
+        assert "TC-ACE-1.2" not in output
+        assert "TC-CC-1.2" not in output
+
+    def test_combines_with_cluster_filter(self, cli_runner: CliRunner, mock_sync_apis: Mock) -> None:
+        output = self._invoke(cli_runner, mock_sync_apis, ["--parameters", "--cluster", "cc"])
+
+        assert "TC-CC-1.1" in output
+        assert "TC-ACE-1.1" not in output
+        assert "Test cases with parameters for cluster CC: 1 of 2" in output
+
+    def test_message_when_no_test_has_parameters(self, cli_runner: CliRunner, mock_sync_apis: Mock) -> None:
+        output = self._invoke(cli_runner, mock_sync_apis, ["--parameters", "--cluster", "NOSUCH"])
+
+        assert "No test cases with parameters found for cluster NOSUCH." in output
+
+    def test_json_output_includes_parameters(self, cli_runner: CliRunner, mock_sync_apis: Mock) -> None:
+        output = self._invoke(cli_runner, mock_sync_apis, ["--json"])
+
+        assert '"parameters"' in output
+        assert '"PIXIT.FLAG"' in output
+
+    def test_extract_test_cases_handles_missing_parameters(self) -> None:
+        test_cases = {tc["id"]: tc for tc in _extract_test_cases(_collections_with_parameters())}
+
+        assert test_cases["TC-CC-1.2"]["parameters"] == []
+        assert test_cases["TC-CC-1.1"]["parameters"] == [{"name": "PIXIT.FLAG", "type": "bool", "default": False}]

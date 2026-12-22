@@ -65,6 +65,14 @@ Options:
 - `--compact`: Show test IDs only, 4 per line.
 - `--cluster <name>`: Filter by cluster name (e.g. `--cluster ACE`, `CADMIN`, `CC`).
 - `--group-by-cluster`: Group test cases by cluster, 4 per line.
+- `--parameters`: Show the parameters of the test cases that accept any, with their type and default value. Combine
+  with `--cluster` to narrow the list (e.g. `th-cli available-tests --parameters --cluster ACE`). `--json` and the
+  default YAML output also include a `parameters` list for every test case.
+
+For YAML tests, the names are keys to set in `test_parameters`. For Python tests they are the parameters the test
+script reads (e.g. `PIXIT.CANBEMADEBUSY`), found by scanning the script, so the list is best effort. They are passed
+through the typed SDK arguments of `test_parameters` according to their type, e.g.
+`"bool-arg": "PIXIT.CANBEMADEBUSY:true"` (see `th-cli runner-options` for the argument names).
 
 ### test-runner-status
 

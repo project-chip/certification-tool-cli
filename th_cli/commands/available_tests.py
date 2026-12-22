@@ -13,6 +13,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 #
+import json as jsonlib
 import re
 import textwrap
 from collections import defaultdict
@@ -81,8 +82,21 @@ def _format_test_ids_line(test_ids: List[str]) -> str:
     default=False,
     help=colorize_help("Group test cases by cluster, 4 per line"),
 )
+@click.option(
+    "--parameters",
+    is_flag=True,
+    default=False,
+    help=colorize_help(
+        "Show the parameters (name, type and default) of the test cases that accept any; "
+        "combine with --cluster to narrow the list"
+    ),
+)
 def available_tests(
-    json: bool = False, compact: bool = False, cluster: Optional[str] = None, group_by_cluster: bool = False
+    json: bool = False,
+    compact: bool = False,
+    cluster: Optional[str] = None,
+    group_by_cluster: bool = False,
+    parameters: bool = False,
 ) -> None:
     """Get a list of the available test cases"""
     client = None
@@ -95,7 +109,7 @@ def available_tests(
             raise CLIError("Server did not return test_collection")
 
         # Check if any custom formatting options are used
-        has_custom_formatting = compact or cluster or group_by_cluster
+        has_custom_formatting = compact or cluster or group_by_cluster or parameters
 
         if has_custom_formatting:
             test_cases = _extract_test_cases(test_collections)
@@ -105,7 +119,9 @@ def available_tests(
                 test_cases = _filter_by_cluster(test_cases, cluster)
 
             # Generate content based on formatting option
-            if group_by_cluster:
+            if parameters:
+                content_lines = _generate_parameters(test_cases, cluster)
+            elif group_by_cluster:
                 content_lines = _generate_grouped_by_cluster(test_cases)
             elif compact:
                 content_lines = _generate_compact(test_cases)
@@ -186,6 +202,35 @@ def _generate_grouped_by_cluster(test_cases: List[Dict[str, str]]) -> List[str]:
     return lines
 
 
+def _format_parameter_value(value: Any) -> str:
+    """Show a parameter default as JSON (so strings are quoted), or "-" when there is none."""
+    return "-" if value is None else jsonlib.dumps(value)
+
+
+def _generate_parameters(test_cases: List[Dict[str, Any]], cluster: Optional[str] = None) -> List[str]:
+    """List the parameters of the test cases that accept any: name, type and default."""
+    with_parameters = [test_case for test_case in test_cases if test_case["parameters"]]
+    scope = f" for cluster {cluster.upper()}" if cluster else ""
+    if not with_parameters:
+        return [f"No test cases with parameters found{scope}."]
+
+    lines: List[str] = []
+    for test_case in with_parameters:
+        lines.append(f"{test_case['id']}  {test_case['title']}")
+        parameters = test_case["parameters"]
+        name_width = max(len(parameter["name"]) for parameter in parameters)
+        type_width = max(len(parameter["type"] or "-") for parameter in parameters)
+        for parameter in parameters:
+            lines.append(
+                f"  {parameter['name'].ljust(name_width)}  {(parameter['type'] or '-').ljust(type_width)}  "
+                f"default: {_format_parameter_value(parameter['default'])}"
+            )
+        lines.append("")
+
+    lines.append(f"Test cases with parameters{scope}: {len(with_parameters)} of {len(test_cases)}")
+    return lines
+
+
 def _generate_detailed_cluster_info(test_cases: List[Dict[str, str]], cluster_name: str) -> List[str]:
     """Generate detailed information for tests in a specific cluster."""
     if not test_cases:
@@ -217,7 +262,7 @@ def _generate_detailed_cluster_info(test_cases: List[Dict[str, str]], cluster_na
     return lines
 
 
-def _extract_test_cases(test_collections: Any) -> List[Dict[str, str]]:
+def _extract_test_cases(test_collections: Any) -> List[Dict[str, Any]]:
     test_cases = []
 
     # Navigate through the nested structure
@@ -231,6 +276,10 @@ def _extract_test_cases(test_collections: Any) -> List[Dict[str, str]]:
                     "collection": collection_name,
                     "suite": suite_name,
                     "cluster": _extract_cluster_from_test_id(test_case.metadata.public_id),
+                    "parameters": [
+                        {"name": parameter.name, "type": parameter.type, "default": parameter.default}
+                        for parameter in (test_case.parameters or [])
+                    ],
                 }
                 test_cases.append(test_info)
 
@@ -279,7 +328,7 @@ def _extract_cluster_from_test_id(test_id: str) -> str:
     return "UNKNOWN"
 
 
-def _filter_by_cluster(test_cases: List[Dict[str, str]], cluster: str) -> List[Dict[str, str]]:
+def _filter_by_cluster(test_cases: List[Dict[str, Any]], cluster: str) -> List[Dict[str, Any]]:
     """Filter test cases by cluster name (case insensitive)."""
     cluster_upper = cluster.upper()
     return [tc for tc in test_cases if tc["cluster"].upper() == cluster_upper]
