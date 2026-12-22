@@ -26,7 +26,14 @@ import yaml
 from th_cli.api_lib_autogen.api_client import SyncApis
 from th_cli.api_lib_autogen.exceptions import UnexpectedResponse, describe_error
 from th_cli.client import get_client
-from th_cli.colorize import colorize_cmd_help, colorize_help
+from th_cli.colorize import (
+    HierarchyEnum,
+    TextTypeEnum,
+    color_config,
+    colorize_cmd_help,
+    colorize_help,
+    colorize_warning,
+)
 from th_cli.exceptions import CLIError, backend_hint_for, handle_api_error
 from th_cli.utils import __json_string
 
@@ -151,7 +158,10 @@ def available_tests(
                 content_lines = _generate_detailed_cluster_info(test_cases, cluster)
 
             if unmatched_ids:
-                content_lines = [f"No matching test case found for: {', '.join(unmatched_ids)}", ""] + content_lines
+                content_lines = [
+                    colorize_warning(f"No matching test case found for: {', '.join(unmatched_ids)}"),
+                    "",
+                ] + content_lines
 
             content = "\n".join(content_lines)
             if (parameters or tests_list) and _fits_on_screen(content):
@@ -240,6 +250,16 @@ def _format_parameter_value(value: Any) -> str:
     return "-" if value is None else jsonlib.dumps(value)
 
 
+def _style(text: str, color: str, bold: bool = False) -> str:
+    """Color the text, unless colors are disabled (TH_CLI_NO_COLOR). click.echo drops the colors
+    when the output is not a terminal, so piped output stays plain."""
+    return click.style(text, fg=color, bold=bold) if color_config.colors_enabled else text
+
+
+def _label(text: str) -> str:
+    return _style(text, color_config.get_text_color(TextTypeEnum.KEY.value), bold=True)
+
+
 # SDK runner argument that passes a Python test parameter of each type, as NAME:VALUE
 _TYPED_ARGUMENTS = {"bool": "bool-arg", "int": "int-arg", "float": "float-arg", "string": "string-arg"}
 
@@ -281,14 +301,19 @@ def _build_test_parameters(test_cases: List[Dict[str, Any]]) -> Tuple[Dict[str, 
 def _generate_test_parameters_snippet(test_cases: List[Dict[str, Any]]) -> List[str]:
     """Show how to set the parameters of these test cases in the project config."""
     test_parameters, not_included = _build_test_parameters(test_cases)
-    lines = ["Project config (test_parameters, with the defaults as values):"]
+    lines = [_label("Project config") + " (test_parameters, with the defaults as values):"]
     if test_parameters:
-        lines.extend(jsonlib.dumps({"test_parameters": test_parameters}, indent=2).splitlines())
+        lines.extend(
+            _style(line, color_config.get_text_color(TextTypeEnum.SUCCESS.value))
+            for line in jsonlib.dumps({"test_parameters": test_parameters}, indent=2).splitlines()
+        )
     if not_included:
         lines.append(
-            f"Not included, set them yourself: {', '.join(not_included)}. A Python parameter is passed as "
-            "NAME:<value> in the typed argument that matches its type (bool-arg, int-arg, float-arg, "
-            "string-arg, hex-arg or json-arg)."
+            colorize_warning(
+                f"Not included, set them yourself: {', '.join(not_included)}. A Python parameter is passed as "
+                "NAME:<value> in the typed argument that matches its type (bool-arg, int-arg, float-arg, "
+                "string-arg, hex-arg or json-arg)."
+            )
         )
     lines.append("test_parameters is one dictionary for the whole run, so tests that share a name share the value.")
     return lines
@@ -307,28 +332,34 @@ def _generate_parameters(
     scope = f" for cluster {cluster.upper()}" if cluster else ""
     if not with_parameters:
         if selected_by_id:
-            return [f"No parameters: {', '.join(without_parameters)}"]
-        return [f"No test cases with parameters found{scope}."]
+            return [colorize_warning(f"No parameters: {', '.join(without_parameters)}")]
+        return [colorize_warning(f"No test cases with parameters found{scope}.")]
+
+    test_case_color = color_config.get_hierarchy_color(HierarchyEnum.TEST_CASE.value)
+    suite_color = color_config.get_hierarchy_color(HierarchyEnum.TEST_SUITE.value)
+    value_color = color_config.get_text_color(TextTypeEnum.SUCCESS.value)
+    type_color = color_config.get_text_color(TextTypeEnum.WARNING.value)
 
     lines: List[str] = []
     for test_case in with_parameters:
-        lines.append(f"{test_case['id']}  {test_case['title']}")
-        lines.append(f"  Collection: {test_case['collection']}")
-        lines.append(f"  Suite:      {test_case['suite']}")
-        lines.append("  Parameters:")
+        lines.append(f"{_style(test_case['id'], test_case_color, bold=True)}  {test_case['title']}")
+        lines.append(f"  {_label('Collection:')} {test_case['collection']}")
+        lines.append(f"  {_label('Suite:')}      {_style(test_case['suite'], suite_color)}")
+        lines.append(f"  {_label('Parameters:')}")
         parameters = test_case["parameters"]
         name_width = max(len(parameter["name"]) for parameter in parameters)
         type_width = max(len(parameter["type"] or "-") for parameter in parameters)
         for parameter in parameters:
-            lines.append(
-                f"    {parameter['name'].ljust(name_width)}  {(parameter['type'] or '-').ljust(type_width)}  "
-                f"default: {_format_parameter_value(parameter['default'])}"
-            )
+            # Pad before coloring: the color codes would throw the widths off
+            name = _style(parameter["name"].ljust(name_width), "white", bold=True)
+            type_ = _style((parameter["type"] or "-").ljust(type_width), type_color)
+            default = _style(_format_parameter_value(parameter["default"]), value_color)
+            lines.append(f"    {name}  {type_}  default: {default}")
         lines.append("")
 
     if selected_by_id and without_parameters:
-        lines.append(f"No parameters: {', '.join(without_parameters)}")
-    lines.append(f"Test cases with parameters{scope}: {len(with_parameters)} of {len(test_cases)}")
+        lines.append(colorize_warning(f"No parameters: {', '.join(without_parameters)}"))
+    lines.append(_label(f"Test cases with parameters{scope}:") + f" {len(with_parameters)} of {len(test_cases)}")
     if selected_by_id:
         lines.append("")
         lines.extend(_generate_test_parameters_snippet(with_parameters))

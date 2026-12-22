@@ -19,11 +19,13 @@ import json
 import re
 from unittest.mock import Mock, patch
 
+import click
 import pytest
 from click.testing import CliRunner
 
 from th_cli.api_lib_autogen import models as api_models
 from th_cli.api_lib_autogen.exceptions import UnexpectedResponse
+from th_cli.colorize import set_colors_enabled
 from th_cli.commands.available_tests import (
     _extract_cluster_from_test_id,
     _extract_test_cases,
@@ -951,3 +953,44 @@ class TestAvailableTestsParametersProjectConfig:
         output = self._output(cli_runner, mock_sync_apis, ["--parameters"])
 
         assert "Project config" not in output
+
+    def test_output_is_colored_on_a_terminal(self, cli_runner: CliRunner, mock_sync_apis: Mock) -> None:
+        api = mock_sync_apis.test_collections_api.read_test_collections_api_v1_test_collections__get
+        api.return_value = _mixed_collections()
+        set_colors_enabled(True)  # the tests turn colors off by default
+        try:
+            with patch("th_cli.commands.available_tests.SyncApis", return_value=mock_sync_apis):
+                result = cli_runner.invoke(available_tests, ["--parameters", "-t", "TC-ACE-1.1"], color=True)
+        finally:
+            set_colors_enabled(False)
+
+        assert result.exit_code == 0
+        assert "\x1b[" in result.output
+        # The text is all there, only wrapped in color codes
+        plain = click.unstyle(result.output)
+        assert "Collection: SDK YAML Tests" in plain
+        assert "Test cases with parameters: 1 of 1" in plain
+        assert '"test_parameters"' in plain
+
+    def test_output_has_no_colors_when_disabled(self, cli_runner: CliRunner, mock_sync_apis: Mock) -> None:
+        api = mock_sync_apis.test_collections_api.read_test_collections_api_v1_test_collections__get
+        api.return_value = _mixed_collections()
+        set_colors_enabled(False)
+        with patch("th_cli.commands.available_tests.SyncApis", return_value=mock_sync_apis):
+            result = cli_runner.invoke(available_tests, ["--parameters", "-t", "TC-ACE-1.1"], color=True)
+
+        assert result.exit_code == 0
+        assert "\x1b[" not in result.output
+
+    def test_output_is_plain_when_piped(self, cli_runner: CliRunner, mock_sync_apis: Mock) -> None:
+        api = mock_sync_apis.test_collections_api.read_test_collections_api_v1_test_collections__get
+        api.return_value = _mixed_collections()
+        set_colors_enabled(True)
+        try:
+            with patch("th_cli.commands.available_tests.SyncApis", return_value=mock_sync_apis):
+                result = cli_runner.invoke(available_tests, ["--parameters", "-t", "TC-ACE-1.1"])  # not a terminal
+        finally:
+            set_colors_enabled(False)
+
+        assert result.exit_code == 0
+        assert "\x1b[" not in result.output
