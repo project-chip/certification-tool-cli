@@ -1030,3 +1030,16 @@ class TestAvailableTestsParametersProjectConfig:
         assert "TC-ACE-1.1" in lines
         assert "TC_ACE_2_1" in lines
         assert "TC-CC-1.1  Color Control test" in lines
+
+    def test_output_starts_with_a_title_and_labels_the_config_as_an_example(
+        self, cli_runner: CliRunner, mock_sync_apis: Mock
+    ) -> None:
+        output = self._output(cli_runner, mock_sync_apis, ["--parameters", "-t", "TC-ACE-1.1"])
+
+        assert output.splitlines()[0] == "Test Case Parameters"
+        assert "Project config example (test_parameters, with the defaults as values):" in output
+
+    def test_title_names_the_cluster_when_filtering(self, cli_runner: CliRunner, mock_sync_apis: Mock) -> None:
+        output = self._output(cli_runner, mock_sync_apis, ["--parameters", "--cluster", "ace"])
+
+        assert output.splitlines()[0] == "Test Case Parameters - Cluster ACE"

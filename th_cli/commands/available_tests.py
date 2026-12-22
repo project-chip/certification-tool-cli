@@ -31,6 +31,7 @@ from th_cli.colorize import (
     TextTypeEnum,
     color_config,
     colorize_cmd_help,
+    colorize_header,
     colorize_help,
     colorize_warning,
 )
@@ -301,7 +302,7 @@ def _build_test_parameters(test_cases: List[Dict[str, Any]]) -> Tuple[Dict[str, 
 def _generate_test_parameters_snippet(test_cases: List[Dict[str, Any]]) -> List[str]:
     """Show how to set the parameters of these test cases in the project config."""
     test_parameters, not_included = _build_test_parameters(test_cases)
-    lines = [_label("Project config") + " (test_parameters, with the defaults as values):"]
+    lines = [_label("Project config example") + " (test_parameters, with the defaults as values):"]
     if test_parameters:
         lines.extend(
             _style(line, color_config.get_text_color(TextTypeEnum.SUCCESS.value))
@@ -340,7 +341,8 @@ def _generate_parameters(
     value_color = color_config.get_text_color(TextTypeEnum.SUCCESS.value)
     type_color = color_config.get_text_color(TextTypeEnum.WARNING.value)
 
-    lines: List[str] = []
+    title = "Test Case Parameters" + (f" - Cluster {cluster.upper()}" if cluster else "")
+    lines: List[str] = [colorize_header(title), ""]
     for test_case in with_parameters:
         heading = _style(test_case["id"], test_case_color, bold=True)
         # The title is the same name as the ID for most tests (TC-ACE-1.1, or TC-ACE-2.1 for TC_ACE_2_1)
