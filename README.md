@@ -67,14 +67,18 @@ Options:
 - `--group-by-cluster`: Group test cases by cluster, 4 per line.
 - `--tests-list <ids>`, `-t <ids>`: Only these test cases, as a comma-separated list, in the same format as
   `run-tests` (e.g. `-t TC-ACE-1.1,TC_ACE_1_3`; case, `-`, `_` and `.` are interchangeable). On its own it shows
-  the details of those tests; combine it with `--parameters` to see their parameters, with the collection and suite of each test and the
-  `test_parameters` to put in the project config to set them (YAML parameters as keys of their own, Python
-  parameters through the typed arguments such as `"int-arg": "NAME:5"`). IDs that match nothing are
-  reported, and the command fails when none match. Results that fit on the screen are printed directly; longer
-  ones go through the pager.
-- `--parameters`: Show the parameters of the test cases that accept any, with their type and default value. Combine
-  with `--cluster` to narrow the list (e.g. `th-cli available-tests --parameters --cluster ACE`). `--json` and the
-  default YAML output also include a `parameters` list for every test case.
+  the details of those tests; combine it with `--parameters` to see their parameters. IDs that match nothing, and
+  selected tests that accept no parameters, are reported together before the summary line. The command fails when
+  no ID matches. Results that fit on the screen are printed directly; longer ones go through the pager.
+- `--parameters`: Show the parameters of the test cases that accept any, with their type and default value, and the
+  collection and suite of each test. Combine with `--cluster` to narrow the list
+  (e.g. `th-cli available-tests --parameters --cluster ACE`). `--json` and the default YAML output also include a
+  `parameters` list for every test case.
+- `--show-example`: With `--parameters` (it turns it on if it is missing), also show an example of the
+  `test_parameters` to put in the project config to set the parameters listed, with their defaults as values. YAML
+  parameters are keys of their own; Python parameters go through the typed arguments such as `"int-arg": "NAME:5"`.
+  Without it, no example is shown. Use it with `-t` to keep the example short, as `test_parameters` is one
+  dictionary for the whole run.
 
 For YAML tests, the names are keys to set in `test_parameters`. For Python tests they are the parameters the test
 script reads (e.g. `PIXIT.CANBEMADEBUSY`), found by scanning the script, so the list is best effort. They are passed

@@ -102,6 +102,15 @@ def _format_test_ids_line(test_ids: List[str]) -> str:
     ),
 )
 @click.option(
+    "--show-example",
+    is_flag=True,
+    default=False,
+    help=colorize_help(
+        "With --parameters, also show an example of the project config (test_parameters) that sets the "
+        "parameters listed"
+    ),
+)
+@click.option(
     "--parameters",
     is_flag=True,
     default=False,
@@ -116,6 +125,7 @@ def available_tests(
     cluster: Optional[str] = None,
     group_by_cluster: bool = False,
     tests_list: Optional[str] = None,
+    show_example: bool = False,
     parameters: bool = False,
 ) -> None:
     """Get a list of the available test cases"""
@@ -129,6 +139,7 @@ def available_tests(
             raise CLIError("Server did not return test_collection")
 
         # Check if any custom formatting options are used
+        parameters = parameters or show_example  # the example is part of the parameters view
         has_custom_formatting = compact or cluster or group_by_cluster or parameters or tests_list
 
         if has_custom_formatting:
@@ -147,7 +158,13 @@ def available_tests(
 
             # Generate content based on formatting option
             if parameters:
-                content_lines = _generate_parameters(test_cases, cluster, selected_by_id=bool(tests_list))
+                content_lines = _generate_parameters(
+                    test_cases,
+                    cluster,
+                    selected_by_id=bool(tests_list),
+                    unmatched_ids=unmatched_ids,
+                    show_example=show_example,
+                )
             elif tests_list and not (group_by_cluster or compact or cluster):
                 content_lines = _generate_detailed_info(test_cases, "Selected Test Cases")
             elif group_by_cluster:
@@ -158,7 +175,7 @@ def available_tests(
                 # When filtering by cluster, show detailed information
                 content_lines = _generate_detailed_cluster_info(test_cases, cluster)
 
-            if unmatched_ids:
+            if unmatched_ids and not parameters:  # the parameters view shows it with its own notices
                 content_lines = [
                     colorize_warning(f"No matching test case found for: {', '.join(unmatched_ids)}"),
                     "",
@@ -321,20 +338,31 @@ def _generate_test_parameters_snippet(test_cases: List[Dict[str, Any]]) -> List[
 
 
 def _generate_parameters(
-    test_cases: List[Dict[str, Any]], cluster: Optional[str] = None, selected_by_id: bool = False
+    test_cases: List[Dict[str, Any]],
+    cluster: Optional[str] = None,
+    selected_by_id: bool = False,
+    unmatched_ids: Optional[List[str]] = None,
+    show_example: bool = False,
 ) -> List[str]:
     """List the parameters of the test cases that accept any: name, type and default.
 
     When the test cases were picked by ID (selected_by_id), also name the ones that accept none, so a picked
-    test is never silently missing from the output, and show how to set the parameters in the project config.
+    test is never silently missing from the output. That notice and the one for IDs that matched nothing
+    (unmatched_ids) are printed together. With show_example, show how to set the parameters in the project
+    config.
     """
     with_parameters = [test_case for test_case in test_cases if test_case["parameters"]]
     without_parameters = [test_case["id"] for test_case in test_cases if not test_case["parameters"]]
     scope = f" for cluster {cluster.upper()}" if cluster else ""
+
+    notices: List[str] = []
+    if unmatched_ids:
+        notices.append(colorize_warning(f"No matching test case found for: {', '.join(unmatched_ids)}"))
+    if selected_by_id and without_parameters:
+        notices.append(colorize_warning(f"No parameters: {', '.join(without_parameters)}"))
+
     if not with_parameters:
-        if selected_by_id:
-            return [colorize_warning(f"No parameters: {', '.join(without_parameters)}")]
-        return [colorize_warning(f"No test cases with parameters found{scope}.")]
+        return notices or [colorize_warning(f"No test cases with parameters found{scope}.")]
 
     test_case_color = color_config.get_hierarchy_color(HierarchyEnum.TEST_CASE.value)
     suite_color = color_config.get_hierarchy_color(HierarchyEnum.TEST_SUITE.value)
@@ -363,10 +391,9 @@ def _generate_parameters(
             lines.append(f"    {name}  {type_}  default: {default}")
         lines.append("")
 
-    if selected_by_id and without_parameters:
-        lines.append(colorize_warning(f"No parameters: {', '.join(without_parameters)}"))
+    lines.extend(notices)
     lines.append(_label(f"Test cases with parameters{scope}:") + f" {len(with_parameters)} of {len(test_cases)}")
-    if selected_by_id:
+    if show_example:
         lines.append("")
         lines.extend(_generate_test_parameters_snippet(with_parameters))
     return lines

@@ -934,7 +934,9 @@ class TestAvailableTestsParametersProjectConfig:
     def test_project_config_snippet_for_yaml_and_python_tests(
         self, cli_runner: CliRunner, mock_sync_apis: Mock
     ) -> None:
-        output = self._output(cli_runner, mock_sync_apis, ["--parameters", "-t", "TC-ACE-1.1,TC_X_1_1"])
+        output = self._output(
+            cli_runner, mock_sync_apis, ["--parameters", "--show-example", "-t", "TC-ACE-1.1,TC_X_1_1"]
+        )
 
         # YAML parameters are keys of their own; Python ones go through the typed runner arguments
         snippet = json.loads(output[output.index("{") : output.rindex("}") + 1])
@@ -949,10 +951,28 @@ class TestAvailableTestsParametersProjectConfig:
         # Parameters that cannot be given a value are named instead
         assert "Not included, set them yourself: PIXIT.J, no_default" in output
 
-    def test_no_project_config_snippet_without_tests_list(self, cli_runner: CliRunner, mock_sync_apis: Mock) -> None:
-        output = self._output(cli_runner, mock_sync_apis, ["--parameters"])
+    def test_no_project_config_example_unless_asked(self, cli_runner: CliRunner, mock_sync_apis: Mock) -> None:
+        for args in (["--parameters"], ["--parameters", "-t", "TC-ACE-1.1,TC_X_1_1"]):
+            assert "Project config" not in self._output(cli_runner, mock_sync_apis, args)
 
-        assert "Project config" not in output
+    def test_show_example_implies_parameters(self, cli_runner: CliRunner, mock_sync_apis: Mock) -> None:
+        output = self._output(cli_runner, mock_sync_apis, ["--show-example", "-t", "TC-ACE-1.1"])
+
+        assert output.startswith("Test Case Parameters")
+        assert "Project config example" in output
+
+    def test_notices_are_printed_together_before_the_summary(self, cli_runner: CliRunner, mock_sync_apis: Mock) -> None:
+        collections = _collections_with_parameters()
+        api = mock_sync_apis.test_collections_api.read_test_collections_api_v1_test_collections__get
+        api.return_value = collections
+        with patch("th_cli.commands.available_tests.SyncApis", return_value=mock_sync_apis):
+            result = cli_runner.invoke(available_tests, ["--parameters", "-t", "TC-ACE-1.1,TC-ACE-1.2,TC-NOPE-9.9"])
+
+        lines = result.output.splitlines()
+        assert lines[0] == "Test Case Parameters"  # nothing above the title
+        unmatched = lines.index("No matching test case found for: TC-NOPE-9.9")
+        assert lines[unmatched + 1] == "No parameters: TC-ACE-1.2"
+        assert lines[unmatched + 2].startswith("Test cases with parameters:")
 
     def test_output_is_colored_on_a_terminal(self, cli_runner: CliRunner, mock_sync_apis: Mock) -> None:
         api = mock_sync_apis.test_collections_api.read_test_collections_api_v1_test_collections__get
@@ -960,7 +980,9 @@ class TestAvailableTestsParametersProjectConfig:
         set_colors_enabled(True)  # the tests turn colors off by default
         try:
             with patch("th_cli.commands.available_tests.SyncApis", return_value=mock_sync_apis):
-                result = cli_runner.invoke(available_tests, ["--parameters", "-t", "TC-ACE-1.1"], color=True)
+                result = cli_runner.invoke(
+                    available_tests, ["--parameters", "--show-example", "-t", "TC-ACE-1.1"], color=True
+                )
         finally:
             set_colors_enabled(False)
 
@@ -1034,7 +1056,7 @@ class TestAvailableTestsParametersProjectConfig:
     def test_output_starts_with_a_title_and_labels_the_config_as_an_example(
         self, cli_runner: CliRunner, mock_sync_apis: Mock
     ) -> None:
-        output = self._output(cli_runner, mock_sync_apis, ["--parameters", "-t", "TC-ACE-1.1"])
+        output = self._output(cli_runner, mock_sync_apis, ["--parameters", "--show-example", "-t", "TC-ACE-1.1"])
 
         assert output.splitlines()[0] == "Test Case Parameters"
         assert "Project config example (test_parameters, with the defaults as values):" in output
