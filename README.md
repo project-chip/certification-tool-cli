@@ -65,6 +65,84 @@ Options:
 - `--compact`: Show test IDs only, 4 per line.
 - `--cluster <name>`: Filter by cluster name (e.g. `--cluster ACE`, `CADMIN`, `CC`).
 - `--group-by-cluster`: Group test cases by cluster, 4 per line.
+- `--tests-list <ids>`, `-t <ids>`: Only these test cases, as a comma-separated list, in the same format as
+  `run-tests` (e.g. `-t TC-ACE-1.1,TC_ACE_1_3`; case, `-`, `_` and `.` are interchangeable). On its own it shows
+  the details of those tests; combine it with `--parameters` to see their parameters. IDs that match nothing, and
+  selected tests that accept no parameters, are reported together before the summary line. The command fails when
+  no ID matches. Results that fit on the screen are printed directly; longer ones go through the pager.
+- `--parameters`: Show the parameters of the test cases that accept any, with their type and default value, and the
+  collection and suite of each test. Combine with `--cluster` to narrow the list
+  (e.g. `th-cli available-tests --parameters --cluster ACE`). `--json` and the default YAML output also include a
+  `parameters` list for every test case.
+- `--show-example`: With `--parameters` (it turns it on if it is missing), also show an example of the
+  `test_parameters` to put in the project config to set the parameters listed, with their defaults as values. YAML
+  parameters are keys of their own; Python parameters go through the typed arguments such as `"int-arg": "NAME:5"`.
+  Without it, no example is shown. Use it with `-t` to keep the example short, as `test_parameters` is one
+  dictionary for the whole run.
+
+For YAML tests, the names are keys to set in `test_parameters`. For Python tests they are the parameters the test
+script reads (e.g. `PIXIT.CANBEMADEBUSY`), found by scanning the script, so the list is best effort. They are passed
+through the typed SDK arguments of `test_parameters` according to their type, e.g.
+`"bool-arg": "PIXIT.CANBEMADEBUSY:true"` (see `th-cli runner-options` for the argument names).
+
+Examples:
+
+```bash
+# All test cases that accept parameters, or only one cluster
+th-cli available-tests --parameters
+th-cli available-tests --parameters --cluster ACE
+
+# Specific test cases, YAML and Python tests together (the ID format is the same as in run-tests)
+th-cli available-tests --parameters -t TC-ACE-1.1,TC_COMPRO_2_3
+
+# Also show an example of the project config that sets those parameters
+th-cli available-tests --parameters --show-example -t TC-ACE-1.1,TC_COMPRO_2_3
+```
+
+Example output (shortened):
+
+```text
+Test Case Parameters
+
+TC-ACE-1.1
+  Collection: SDK YAML Tests
+  Suite:      FirstChipToolSuite
+  Parameters:
+    endpoint  int  default: 0
+
+TC_COMPRO_2_3
+  Collection: SDK Python Tests
+  Suite:      Python Testing Suite - Auto commissioning
+  Parameters:
+    ed_discriminator  int     default: 3841
+    ed_passcode       int     default: 20202021
+    ed_transport      string  default: "wifipaf"
+    ed_app_path       -       default: -
+
+Test cases with parameters: 2 of 2
+
+Project config example (test_parameters, with the defaults as values):
+{
+  "test_parameters": {
+    "endpoint": 0,
+    "int-arg": "ed_discriminator:3841 ed_passcode:20202021",
+    "string-arg": "ed_transport:wifipaf"
+  }
+}
+test_parameters is one dictionary for the whole run, so tests that share a name share the value.
+```
+
+Notes:
+- A parameter with no default, or whose type has no typed argument (such as `json`), is left out of the example and
+  named on a "Not included, set them yourself" line. Set it with the typed argument that matches its type.
+- `nodeId` and `cluster` of YAML tests are not listed, as the test runner ignores them as test parameters. For Python
+  tests, parameters starting with `ci_only_` (switches of the SDK's own CI) are not listed.
+- For Python tests the list is best effort, as the SDK does not declare the parameters of a test. Runner options that
+  are not read as test parameters, such as `--endpoint`, are not listed per test; use `th-cli runner-options` for
+  the options of the test runner. The test script and its header comments remain the reference.
+- Test cases are sorted by their numbers (`TC-ACE-1.2` before `TC-ACE-1.10`). The title is shown after the ID only
+  when it is not the same name.
+- The output is colored on a terminal. Set `TH_CLI_NO_COLOR=1` to disable the colors; piped output is always plain.
 
 ### test-runner-status
 

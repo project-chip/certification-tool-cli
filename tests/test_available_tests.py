@@ -15,13 +15,17 @@
 #
 """Tests for the available_tests command."""
 
+import json
+import re
 from unittest.mock import Mock, patch
 
+import click
 import pytest
 from click.testing import CliRunner
 
 from th_cli.api_lib_autogen import models as api_models
 from th_cli.api_lib_autogen.exceptions import UnexpectedResponse
+from th_cli.colorize import set_colors_enabled
 from th_cli.commands.available_tests import (
     _extract_cluster_from_test_id,
     _extract_test_cases,
@@ -645,3 +649,419 @@ class TestAvailableTestsCommand:
         assert "Collection:" in call_content
         assert "Suite:" in call_content
         assert "Total test cases found:" in call_content
+
+
+def _collections_with_parameters() -> api_models.TestCollections:
+    """Collections where only some test cases accept parameters."""
+
+    def case(public_id: str, parameters: list | None) -> api_models.TestCase:
+        return api_models.TestCase(
+            metadata=api_models.TestMetadata(
+                public_id=public_id, version="1.0", title=f"Title {public_id}", description="Description"
+            ),
+            parameters=parameters,
+        )
+
+    return api_models.TestCollections(
+        test_collections={
+            "SDK Tests": api_models.TestCollection(
+                name="SDK Tests",
+                path="/path/to/tests",
+                test_suites={
+                    "Suite": api_models.TestSuite(
+                        metadata=api_models.TestMetadata(
+                            public_id="Suite", version="1.0", title="Suite", description="Suite"
+                        ),
+                        test_cases={
+                            "TC-ACE-1.1": case(
+                                "TC-ACE-1.1",
+                                [
+                                    api_models.TestParameter(name="nodeId", default=305419896, type="node_id"),
+                                    api_models.TestParameter(name="label", default="abc", type="string"),
+                                    api_models.TestParameter(name="PIXIT.NO_DEFAULT"),
+                                ],
+                            ),
+                            "TC-ACE-1.2": case("TC-ACE-1.2", []),
+                            "TC-CC-1.1": case(
+                                "TC-CC-1.1",
+                                [api_models.TestParameter(name="PIXIT.FLAG", default=False, type="bool")],
+                            ),
+                            # A backend without the field sends no parameters at all
+                            "TC-CC-1.2": case("TC-CC-1.2", None),
+                        },
+                    )
+                },
+            )
+        }
+    )
+
+
+@pytest.mark.unit
+@pytest.mark.cli
+class TestAvailableTestsParameters:
+    """Tests for the --parameters option of available-tests."""
+
+    def _invoke(self, cli_runner: CliRunner, mock_sync_apis: Mock, args: list[str]) -> str:
+        api = mock_sync_apis.test_collections_api.read_test_collections_api_v1_test_collections__get
+        api.return_value = _collections_with_parameters()
+        with patch("th_cli.commands.available_tests.SyncApis", return_value=mock_sync_apis):
+            result = cli_runner.invoke(available_tests, args)
+        assert result.exit_code == 0, result.output
+        return result.output
+
+    def test_lists_name_type_and_default_of_tests_with_parameters(
+        self, cli_runner: CliRunner, mock_sync_apis: Mock
+    ) -> None:
+        output = self._invoke(cli_runner, mock_sync_apis, ["--parameters"])
+
+        assert "TC-ACE-1.1  Title TC-ACE-1.1" in output
+        assert "nodeId" in output and "node_id" in output and "default: 305419896" in output
+        # Strings are quoted and booleans are JSON, so they can be copied into a test_parameters file
+        assert 'default: "abc"' in output
+        assert "PIXIT.FLAG" in output and "default: false" in output
+        # No type and no default are shown as "-"
+        assert re.search(r"PIXIT\.NO_DEFAULT\s+-\s+default: -", output)
+        assert "Test cases with parameters: 2 of 4" in output
+
+    def test_leaves_out_tests_without_parameters(self, cli_runner: CliRunner, mock_sync_apis: Mock) -> None:
+        output = self._invoke(cli_runner, mock_sync_apis, ["--parameters"])
+
+        assert "TC-ACE-1.2" not in output
+        assert "TC-CC-1.2" not in output
+
+    def test_combines_with_cluster_filter(self, cli_runner: CliRunner, mock_sync_apis: Mock) -> None:
+        output = self._invoke(cli_runner, mock_sync_apis, ["--parameters", "--cluster", "cc"])
+
+        assert "TC-CC-1.1" in output
+        assert "TC-ACE-1.1" not in output
+        assert "Test cases with parameters for cluster CC: 1 of 2" in output
+
+    def test_message_when_no_test_has_parameters(self, cli_runner: CliRunner, mock_sync_apis: Mock) -> None:
+        output = self._invoke(cli_runner, mock_sync_apis, ["--parameters", "--cluster", "NOSUCH"])
+
+        assert "No test cases with parameters found for cluster NOSUCH." in output
+
+    def test_json_output_includes_parameters(self, cli_runner: CliRunner, mock_sync_apis: Mock) -> None:
+        output = self._invoke(cli_runner, mock_sync_apis, ["--json"])
+
+        assert '"parameters"' in output
+        assert '"PIXIT.FLAG"' in output
+
+    def test_extract_test_cases_handles_missing_parameters(self) -> None:
+        test_cases = {tc["id"]: tc for tc in _extract_test_cases(_collections_with_parameters())}
+
+        assert test_cases["TC-CC-1.2"]["parameters"] == []
+        assert test_cases["TC-CC-1.1"]["parameters"] == [{"name": "PIXIT.FLAG", "type": "bool", "default": False}]
+
+    def test_tests_list_shows_parameters_of_the_selected_tests(
+        self, cli_runner: CliRunner, mock_sync_apis: Mock
+    ) -> None:
+        output = self._invoke(cli_runner, mock_sync_apis, ["--parameters", "--tests-list", "tc_cc_1_1"])
+
+        assert "TC-CC-1.1" in output
+        assert "PIXIT.FLAG" in output
+        assert "TC-ACE-1.1" not in output
+
+    def test_tests_list_names_selected_tests_without_parameters(
+        self, cli_runner: CliRunner, mock_sync_apis: Mock
+    ) -> None:
+        output = self._invoke(cli_runner, mock_sync_apis, ["--parameters", "-t", "TC-ACE-1.1,TC-ACE-1.2"])
+
+        assert "nodeId" in output
+        assert "No parameters: TC-ACE-1.2" in output
+
+        only_empty = self._invoke(cli_runner, mock_sync_apis, ["--parameters", "-t", "TC-ACE-1.2"])
+        assert "No parameters: TC-ACE-1.2" in only_empty
+
+    def test_tests_list_reports_unmatched_ids(self, cli_runner: CliRunner, mock_sync_apis: Mock) -> None:
+        output = self._invoke(cli_runner, mock_sync_apis, ["--parameters", "-t", "TC-CC-1.1,TC-NOPE-9.9"])
+
+        assert "No matching test case found for: TC-NOPE-9.9" in output
+        assert "PIXIT.FLAG" in output
+
+    def test_tests_list_fails_when_nothing_matches(self, cli_runner: CliRunner, mock_sync_apis: Mock) -> None:
+        api = mock_sync_apis.test_collections_api.read_test_collections_api_v1_test_collections__get
+        api.return_value = _collections_with_parameters()
+        with patch("th_cli.commands.available_tests.SyncApis", return_value=mock_sync_apis):
+            result = cli_runner.invoke(available_tests, ["--parameters", "-t", "TC-NOPE-9.9"])
+
+        assert result.exit_code != 0
+        assert "No matching test case found for: TC-NOPE-9.9" in result.output
+
+    def test_tests_list_alone_shows_test_details(self, cli_runner: CliRunner, mock_sync_apis: Mock) -> None:
+        output = self._invoke(cli_runner, mock_sync_apis, ["-t", "TC-ACE-1.1"])
+
+        assert "Selected Test Cases" in output
+        assert "ID: TC-ACE-1.1" in output
+        assert "TC-CC-1.1" not in output
+
+    def test_test_cases_are_sorted_by_number_not_by_text(self) -> None:
+        def case(public_id: str) -> api_models.TestCase:
+            return api_models.TestCase(
+                metadata=api_models.TestMetadata(public_id=public_id, version="1", title=public_id, description="d")
+            )
+
+        ids = ["TC-ACE-1.10", "TC_ACE_1_2", "TC-ACE-1.1", "TC-ACE-2.1", "TC-ABC-9.9"]
+        collections = api_models.TestCollections(
+            test_collections={
+                "C": api_models.TestCollection(
+                    name="C",
+                    path="/p",
+                    test_suites={
+                        "S": api_models.TestSuite(
+                            metadata=api_models.TestMetadata(public_id="S", version="1", title="S", description="d"),
+                            test_cases={i: case(i) for i in ids},
+                        )
+                    },
+                )
+            }
+        )
+
+        assert [tc["id"] for tc in _extract_test_cases(collections)] == [
+            "TC-ABC-9.9",
+            "TC-ACE-1.1",
+            "TC_ACE_1_2",
+            "TC-ACE-1.10",
+            "TC-ACE-2.1",
+        ]
+
+    def test_short_parameters_output_is_printed_without_the_pager(
+        self, cli_runner: CliRunner, mock_sync_apis: Mock
+    ) -> None:
+        api = mock_sync_apis.test_collections_api.read_test_collections_api_v1_test_collections__get
+        api.return_value = _collections_with_parameters()
+        with (
+            patch("th_cli.commands.available_tests.SyncApis", return_value=mock_sync_apis),
+            patch("click.echo_via_pager") as mock_pager,
+        ):
+            result = cli_runner.invoke(available_tests, ["--parameters", "-t", "TC-ACE-1.2"])
+
+        assert result.exit_code == 0
+        assert "No parameters: TC-ACE-1.2" in result.output
+        mock_pager.assert_not_called()
+
+    def test_long_parameters_output_still_uses_the_pager(self, cli_runner: CliRunner, mock_sync_apis: Mock) -> None:
+        api = mock_sync_apis.test_collections_api.read_test_collections_api_v1_test_collections__get
+        api.return_value = _collections_with_parameters()
+        with (
+            patch("th_cli.commands.available_tests.SyncApis", return_value=mock_sync_apis),
+            patch("th_cli.commands.available_tests.shutil.get_terminal_size", return_value=Mock(lines=5)),
+            patch("click.echo_via_pager") as mock_pager,
+        ):
+            cli_runner.invoke(available_tests, ["--parameters"])
+
+        mock_pager.assert_called_once()
+
+
+def _mixed_collections() -> api_models.TestCollections:
+    """A YAML and a Python test, each in a collection named like the real ones."""
+
+    def case(public_id: str, parameters: list) -> api_models.TestCase:
+        return api_models.TestCase(
+            metadata=api_models.TestMetadata(public_id=public_id, version="1", title=public_id, description="d"),
+            parameters=parameters,
+        )
+
+    def collection(name: str, suite: str, cases: dict) -> api_models.TestCollection:
+        return api_models.TestCollection(
+            name=name,
+            path="/p",
+            test_suites={
+                suite: api_models.TestSuite(
+                    metadata=api_models.TestMetadata(public_id=suite, version="1", title=suite, description="d"),
+                    test_cases=cases,
+                )
+            },
+        )
+
+    param = api_models.TestParameter
+    return api_models.TestCollections(
+        test_collections={
+            "SDK YAML Tests": collection(
+                "SDK YAML Tests",
+                "FirstChipToolSuite",
+                {
+                    "TC-ACE-1.1": case(
+                        "TC-ACE-1.1",
+                        [
+                            param(name="nodeId", default=305414945, type="int"),
+                            param(name="cluster", default="Access Control", type="string"),
+                            param(name="no_default"),
+                        ],
+                    )
+                },
+            ),
+            "SDK Python Tests": collection(
+                "SDK Python Tests",
+                "Python Testing Suite - No auto commissioning",
+                {
+                    "TC_X_1_1": case(
+                        "TC_X_1_1",
+                        [
+                            param(name="PIXIT.A", default=False, type="bool"),
+                            param(name="PIXIT.B", default=3, type="int"),
+                            param(name="PIXIT.C", default=7, type="int"),
+                            param(name="PIXIT.J", default=[1], type="json"),
+                        ],
+                    )
+                },
+            ),
+        }
+    )
+
+
+@pytest.mark.unit
+@pytest.mark.cli
+class TestAvailableTestsParametersProjectConfig:
+    """The suite of each test and how to set its parameters in the project config."""
+
+    def _output(self, cli_runner: CliRunner, mock_sync_apis: Mock, args: list[str]) -> str:
+        api = mock_sync_apis.test_collections_api.read_test_collections_api_v1_test_collections__get
+        api.return_value = _mixed_collections()
+        with patch("th_cli.commands.available_tests.SyncApis", return_value=mock_sync_apis):
+            result = cli_runner.invoke(available_tests, args)
+        assert result.exit_code == 0, result.output
+        return result.output
+
+    def test_shows_collection_and_suite_of_each_test(self, cli_runner: CliRunner, mock_sync_apis: Mock) -> None:
+        output = self._output(cli_runner, mock_sync_apis, ["--parameters"])
+
+        assert "Collection: SDK YAML Tests" in output
+        assert "Suite:      FirstChipToolSuite" in output
+        assert "Collection: SDK Python Tests" in output
+        assert "Suite:      Python Testing Suite - No auto commissioning" in output
+
+    def test_project_config_snippet_for_yaml_and_python_tests(
+        self, cli_runner: CliRunner, mock_sync_apis: Mock
+    ) -> None:
+        output = self._output(
+            cli_runner, mock_sync_apis, ["--parameters", "--show-example", "-t", "TC-ACE-1.1,TC_X_1_1"]
+        )
+
+        # YAML parameters are keys of their own; Python ones go through the typed runner arguments
+        snippet = json.loads(output[output.index("{") : output.rindex("}") + 1])
+        assert snippet == {
+            "test_parameters": {
+                "nodeId": 305414945,
+                "cluster": "Access Control",
+                "bool-arg": "PIXIT.A:false",
+                "int-arg": "PIXIT.B:3 PIXIT.C:7",
+            }
+        }
+        # Parameters that cannot be given a value are named instead
+        assert "Not included, set them yourself: PIXIT.J, no_default" in output
+
+    def test_no_project_config_example_unless_asked(self, cli_runner: CliRunner, mock_sync_apis: Mock) -> None:
+        for args in (["--parameters"], ["--parameters", "-t", "TC-ACE-1.1,TC_X_1_1"]):
+            assert "Project config" not in self._output(cli_runner, mock_sync_apis, args)
+
+    def test_show_example_implies_parameters(self, cli_runner: CliRunner, mock_sync_apis: Mock) -> None:
+        output = self._output(cli_runner, mock_sync_apis, ["--show-example", "-t", "TC-ACE-1.1"])
+
+        assert output.startswith("Test Case Parameters")
+        assert "Project config example" in output
+
+    def test_notices_are_printed_together_before_the_summary(self, cli_runner: CliRunner, mock_sync_apis: Mock) -> None:
+        collections = _collections_with_parameters()
+        api = mock_sync_apis.test_collections_api.read_test_collections_api_v1_test_collections__get
+        api.return_value = collections
+        with patch("th_cli.commands.available_tests.SyncApis", return_value=mock_sync_apis):
+            result = cli_runner.invoke(available_tests, ["--parameters", "-t", "TC-ACE-1.1,TC-ACE-1.2,TC-NOPE-9.9"])
+
+        lines = result.output.splitlines()
+        assert lines[0] == "Test Case Parameters"  # nothing above the title
+        unmatched = lines.index("No matching test case found for: TC-NOPE-9.9")
+        assert lines[unmatched + 1] == "No parameters: TC-ACE-1.2"
+        assert lines[unmatched + 2].startswith("Test cases with parameters:")
+
+    def test_output_is_colored_on_a_terminal(self, cli_runner: CliRunner, mock_sync_apis: Mock) -> None:
+        api = mock_sync_apis.test_collections_api.read_test_collections_api_v1_test_collections__get
+        api.return_value = _mixed_collections()
+        set_colors_enabled(True)  # the tests turn colors off by default
+        try:
+            with patch("th_cli.commands.available_tests.SyncApis", return_value=mock_sync_apis):
+                result = cli_runner.invoke(
+                    available_tests, ["--parameters", "--show-example", "-t", "TC-ACE-1.1"], color=True
+                )
+        finally:
+            set_colors_enabled(False)
+
+        assert result.exit_code == 0
+        assert "\x1b[" in result.output
+        # The text is all there, only wrapped in color codes
+        plain = click.unstyle(result.output)
+        assert "Collection: SDK YAML Tests" in plain
+        assert "Test cases with parameters: 1 of 1" in plain
+        assert '"test_parameters"' in plain
+
+    def test_output_has_no_colors_when_disabled(self, cli_runner: CliRunner, mock_sync_apis: Mock) -> None:
+        api = mock_sync_apis.test_collections_api.read_test_collections_api_v1_test_collections__get
+        api.return_value = _mixed_collections()
+        set_colors_enabled(False)
+        with patch("th_cli.commands.available_tests.SyncApis", return_value=mock_sync_apis):
+            result = cli_runner.invoke(available_tests, ["--parameters", "-t", "TC-ACE-1.1"], color=True)
+
+        assert result.exit_code == 0
+        assert "\x1b[" not in result.output
+
+    def test_output_is_plain_when_piped(self, cli_runner: CliRunner, mock_sync_apis: Mock) -> None:
+        api = mock_sync_apis.test_collections_api.read_test_collections_api_v1_test_collections__get
+        api.return_value = _mixed_collections()
+        set_colors_enabled(True)
+        try:
+            with patch("th_cli.commands.available_tests.SyncApis", return_value=mock_sync_apis):
+                result = cli_runner.invoke(available_tests, ["--parameters", "-t", "TC-ACE-1.1"])  # not a terminal
+        finally:
+            set_colors_enabled(False)
+
+        assert result.exit_code == 0
+        assert "\x1b[" not in result.output
+
+    def test_title_is_shown_only_when_it_differs_from_the_id(self, cli_runner: CliRunner, mock_sync_apis: Mock) -> None:
+        def case(public_id: str, title: str) -> api_models.TestCase:
+            return api_models.TestCase(
+                metadata=api_models.TestMetadata(public_id=public_id, version="1", title=title, description="d"),
+                parameters=[api_models.TestParameter(name="p", default=1, type="int")],
+            )
+
+        cases = {
+            "TC-ACE-1.1": case("TC-ACE-1.1", "TC-ACE-1.1"),  # YAML: the title is the ID
+            "TC_ACE_2_1": case("TC_ACE_2_1", "TC-ACE-2.1"),  # Python: the same name, other separators
+            "TC-CC-1.1": case("TC-CC-1.1", "Color Control test"),  # a real title
+        }
+        collections = api_models.TestCollections(
+            test_collections={
+                "SDK YAML Tests": api_models.TestCollection(
+                    name="SDK YAML Tests",
+                    path="/p",
+                    test_suites={
+                        "S": api_models.TestSuite(
+                            metadata=api_models.TestMetadata(public_id="S", version="1", title="S", description="d"),
+                            test_cases=cases,
+                        )
+                    },
+                )
+            }
+        )
+        api = mock_sync_apis.test_collections_api.read_test_collections_api_v1_test_collections__get
+        api.return_value = collections
+        with patch("th_cli.commands.available_tests.SyncApis", return_value=mock_sync_apis):
+            result = cli_runner.invoke(available_tests, ["--parameters"])
+
+        lines = result.output.splitlines()
+        assert "TC-ACE-1.1" in lines
+        assert "TC_ACE_2_1" in lines
+        assert "TC-CC-1.1  Color Control test" in lines
+
+    def test_output_starts_with_a_title_and_labels_the_config_as_an_example(
+        self, cli_runner: CliRunner, mock_sync_apis: Mock
+    ) -> None:
+        output = self._output(cli_runner, mock_sync_apis, ["--parameters", "--show-example", "-t", "TC-ACE-1.1"])
+
+        assert output.splitlines()[0] == "Test Case Parameters"
+        assert "Project config example (test_parameters, with the defaults as values):" in output
+
+    def test_title_names_the_cluster_when_filtering(self, cli_runner: CliRunner, mock_sync_apis: Mock) -> None:
+        output = self._output(cli_runner, mock_sync_apis, ["--parameters", "--cluster", "ace"])
+
+        assert output.splitlines()[0] == "Test Case Parameters - Cluster ACE"
