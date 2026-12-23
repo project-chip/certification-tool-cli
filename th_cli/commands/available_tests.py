@@ -129,6 +129,11 @@ def available_tests(
     parameters: bool = False,
 ) -> None:
     """Get a list of the available test cases"""
+    if json and (parameters or show_example or tests_list is not None):
+        raise CLIError("--json cannot be combined with --parameters, --show-example or --tests-list")
+    if tests_list is not None and not _split_test_ids(tests_list):
+        raise CLIError("--tests-list contains no test case IDs")
+
     client = None
     try:
         client = get_client()
@@ -247,7 +252,7 @@ def _generate_grouped_by_cluster(test_cases: List[Dict[str, str]]) -> List[str]:
         lines.append("-" * (len(cluster_name) + 1))
 
         # Group tests in this cluster by 4 per line with compact spacing
-        cluster_tests = sorted(clusters[cluster_name], key=lambda x: x["id"])
+        cluster_tests = sorted(clusters[cluster_name], key=lambda x: _natural_sort_key(x["id"]))
         for i in range(0, len(cluster_tests), 4):
             batch = cluster_tests[i : i + 4]
             test_ids_batch = [test_case["id"] for test_case in batch]
@@ -287,38 +292,59 @@ def _is_python_test(test_case: Dict[str, Any]) -> bool:
     return "python" in test_case["collection"].lower()
 
 
-def _build_test_parameters(test_cases: List[Dict[str, Any]]) -> Tuple[Dict[str, Any], List[str]]:
+def _build_test_parameters(test_cases: List[Dict[str, Any]]) -> Tuple[Dict[str, Any], List[str], List[str]]:
     """Build the test_parameters of a project config that sets the parameters of these test cases.
 
     YAML parameters are keys of their own. Python parameters are passed to the SDK test runner through
-    its typed arguments (e.g. "int-arg": "NAME:5 OTHER:7"). Parameters that have no default to start from,
-    or whose type has no typed argument (json), are not included, and their names are returned instead.
+    its typed arguments (e.g. "int-arg": "NAME:5 OTHER:7"). Returns the test_parameters, the names of the
+    parameters that are not included, and the parameters that selected tests declare with different defaults
+    (the first default is the one used).
+
+    Not included: a parameter with no default to start from, a Python parameter whose type has no typed
+    argument (json), and a Python value that is empty or has spaces, as the backend splits the value of a
+    typed argument on spaces.
     """
-    test_parameters: Dict[str, Any] = {}
-    typed_pairs: Dict[str, Dict[str, str]] = {}
+    # (typed argument or "", name) -> rendered default -> (test ID, value), in the order they were found
+    found: Dict[Tuple[str, str], Dict[str, Tuple[str, Any]]] = {}
     not_included: List[str] = []
 
     for test_case in test_cases:
+        python_test = _is_python_test(test_case)
         for parameter in test_case["parameters"]:
             name, default = parameter["name"], parameter["default"]
             if default is None:
                 not_included.append(name)
-            elif not _is_python_test(test_case):
-                test_parameters[name] = default
-            elif (flag := _TYPED_ARGUMENTS.get(parameter["type"] or "")) is not None:
-                value = str(default).lower() if isinstance(default, bool) else str(default)
-                typed_pairs.setdefault(flag, {})[name] = f"{name}:{value}"
+            elif not python_test:
+                found.setdefault(("", name), {}).setdefault(jsonlib.dumps(default), (test_case["id"], default))
             else:
-                not_included.append(name)
+                flag = _TYPED_ARGUMENTS.get(parameter["type"] or "")
+                value = str(default).lower() if isinstance(default, bool) else str(default)
+                if flag is None or not value or any(char.isspace() for char in value):
+                    not_included.append(name)
+                else:
+                    found.setdefault((flag, name), {}).setdefault(value, (test_case["id"], value))
+
+    test_parameters: Dict[str, Any] = {}
+    typed_pairs: Dict[str, List[str]] = {}
+    conflicts: List[str] = []
+    for (flag, name), defaults in found.items():
+        _, first_value = next(iter(defaults.values()))
+        if flag:
+            typed_pairs.setdefault(flag, []).append(f"{name}:{first_value}")
+        else:
+            test_parameters[name] = first_value
+        if len(defaults) > 1:
+            shown = ", ".join(f"{test_id}={rendered}" for rendered, (test_id, _) in defaults.items())
+            conflicts.append(f"{name} ({shown})")
 
     for flag, pairs in typed_pairs.items():
-        test_parameters[flag] = " ".join(pairs.values())
-    return test_parameters, sorted(set(not_included))
+        test_parameters[flag] = " ".join(pairs)
+    return test_parameters, sorted(set(not_included)), conflicts
 
 
 def _generate_test_parameters_snippet(test_cases: List[Dict[str, Any]]) -> List[str]:
     """Show how to set the parameters of these test cases in the project config."""
-    test_parameters, not_included = _build_test_parameters(test_cases)
+    test_parameters, not_included, conflicts = _build_test_parameters(test_cases)
     lines = [_label("Project config example") + " (test_parameters, with the defaults as values):"]
     if test_parameters:
         lines.extend(
@@ -330,7 +356,15 @@ def _generate_test_parameters_snippet(test_cases: List[Dict[str, Any]]) -> List[
             colorize_warning(
                 f"Not included, set them yourself: {', '.join(not_included)}. A Python parameter is passed as "
                 "NAME:<value> in the typed argument that matches its type (bool-arg, int-arg, float-arg, "
-                "string-arg, hex-arg or json-arg)."
+                "string-arg, hex-arg or json-arg). A Python value that is empty or has spaces cannot be given "
+                "as shown, as the backend splits the value of a typed argument on spaces."
+            )
+        )
+    if conflicts:
+        lines.append(
+            colorize_warning(
+                f"Conflicting defaults, the first one is used: {'; '.join(conflicts)}. test_parameters has one "
+                "value for all the tests, so choose the one you want."
             )
         )
     lines.append("test_parameters is one dictionary for the whole run, so tests that share a name share the value.")
@@ -351,8 +385,13 @@ def _generate_parameters(
     (unmatched_ids) are printed together. With show_example, show how to set the parameters in the project
     config.
     """
+    if test_cases and all(test_case["parameters"] is None for test_case in test_cases):
+        raise CLIError(
+            "The backend did not send the parameters of the test cases, so it cannot tell which tests accept "
+            "parameters. Update the backend to a version that supports them."
+        )
     with_parameters = [test_case for test_case in test_cases if test_case["parameters"]]
-    without_parameters = [test_case["id"] for test_case in test_cases if not test_case["parameters"]]
+    without_parameters = [test_case["id"] for test_case in test_cases if test_case["parameters"] == []]
     scope = f" for cluster {cluster.upper()}" if cluster else ""
 
     notices: List[str] = []
@@ -449,10 +488,16 @@ def _extract_test_cases(test_collections: Any) -> List[Dict[str, Any]]:
                     "collection": collection_name,
                     "suite": suite_name,
                     "cluster": _extract_cluster_from_test_id(test_case.metadata.public_id),
-                    "parameters": [
-                        {"name": parameter.name, "type": parameter.type, "default": parameter.default}
-                        for parameter in (test_case.parameters or [])
-                    ],
+                    # None when the backend did not send the parameters, which is not the same as
+                    # a test that takes none
+                    "parameters": (
+                        [
+                            {"name": parameter.name, "type": parameter.type, "default": parameter.default}
+                            for parameter in test_case.parameters
+                        ]
+                        if "parameters" in test_case.model_fields_set and test_case.parameters is not None
+                        else None
+                    ),
                 }
                 test_cases.append(test_info)
 
@@ -474,9 +519,14 @@ def _normalize_test_id(test_id: str) -> str:
     return test_id.strip().replace("-", "_").replace(".", "_").upper()
 
 
+def _split_test_ids(tests_list: str) -> List[str]:
+    """The IDs in a comma-separated list, without blanks."""
+    return [test_id.strip() for test_id in tests_list.split(",") if test_id.strip()]
+
+
 def _filter_by_test_ids(test_cases: List[Dict[str, Any]], tests_list: str) -> Tuple[List[Dict[str, Any]], List[str]]:
     """Keep the test cases named in a comma-separated list. Also returns the IDs that matched nothing."""
-    requested = {_normalize_test_id(i): i.strip() for i in tests_list.split(",") if i.strip()}
+    requested = {_normalize_test_id(test_id): test_id for test_id in _split_test_ids(tests_list)}
     matched = [tc for tc in test_cases if _normalize_test_id(tc["id"]) in requested]
     found = {_normalize_test_id(tc["id"]) for tc in matched}
     return matched, [original for key, original in requested.items() if key not in found]

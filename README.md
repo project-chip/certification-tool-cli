@@ -134,7 +134,13 @@ test_parameters is one dictionary for the whole run, so tests that share a name 
 
 Notes:
 - A parameter with no default, or whose type has no typed argument (such as `json`), is left out of the example and
-  named on a "Not included, set them yourself" line. Set it with the typed argument that matches its type.
+  named on a "Not included, set them yourself" line. Set it with the typed argument that matches its type. A Python
+  string that is empty or has spaces is left out too, as the backend splits the value of a typed argument on spaces.
+- `test_parameters` has one value per name for the whole run. When the selected tests declare different defaults for
+  the same parameter, the first one is used and a "Conflicting defaults" line names the tests and values.
+- `--json` cannot be combined with `--parameters`, `--show-example` or `--tests-list`, and `--tests-list` needs at
+  least one ID. With a backend that does not send the parameters, the command fails instead of reporting that the
+  tests take none.
 - `nodeId` and `cluster` of YAML tests are not listed, as the test runner ignores them as test parameters. For Python
   tests, parameters starting with `ci_only_` (switches of the SDK's own CI) are not listed.
 - For Python tests the list is best effort, as the SDK does not declare the parameters of a test. Runner options that

@@ -17,6 +17,7 @@
 
 import json
 import re
+from typing import Any
 from unittest.mock import Mock, patch
 
 import click
@@ -750,7 +751,8 @@ class TestAvailableTestsParameters:
     def test_extract_test_cases_handles_missing_parameters(self) -> None:
         test_cases = {tc["id"]: tc for tc in _extract_test_cases(_collections_with_parameters())}
 
-        assert test_cases["TC-CC-1.2"]["parameters"] == []
+        # Not sent by the backend: unknown, which is not the same as a test that takes none
+        assert test_cases["TC-CC-1.2"]["parameters"] is None
         assert test_cases["TC-CC-1.1"]["parameters"] == [{"name": "PIXIT.FLAG", "type": "bool", "default": False}]
 
     def test_tests_list_shows_parameters_of_the_selected_tests(
@@ -1065,3 +1067,132 @@ class TestAvailableTestsParametersProjectConfig:
         output = self._output(cli_runner, mock_sync_apis, ["--parameters", "--cluster", "ace"])
 
         assert output.splitlines()[0] == "Test Case Parameters - Cluster ACE"
+
+
+def _case(public_id: str, parameters: list | None) -> api_models.TestCase:
+    """A test case. parameters=None leaves the field out, like a backend that does not send it."""
+    metadata = api_models.TestMetadata(public_id=public_id, version="1", title=public_id, description="d")
+    if parameters is None:
+        return api_models.TestCase(metadata=metadata)
+    return api_models.TestCase(metadata=metadata, parameters=parameters)
+
+
+def _collections(collection_name: str, cases: dict) -> api_models.TestCollections:
+    return api_models.TestCollections(
+        test_collections={
+            collection_name: api_models.TestCollection(
+                name=collection_name,
+                path="/p",
+                test_suites={
+                    "S": api_models.TestSuite(
+                        metadata=api_models.TestMetadata(public_id="S", version="1", title="S", description="d"),
+                        test_cases=cases,
+                    )
+                },
+            )
+        }
+    )
+
+
+@pytest.mark.unit
+@pytest.mark.cli
+class TestAvailableTestsReviewFixes:
+    """Edge cases found in review of --parameters, --tests-list and --show-example."""
+
+    def _run(self, cli_runner: CliRunner, mock_sync_apis: Mock, collections: Any, args: list[str]) -> Any:
+        api = mock_sync_apis.test_collections_api.read_test_collections_api_v1_test_collections__get
+        api.return_value = collections
+        with patch("th_cli.commands.available_tests.SyncApis", return_value=mock_sync_apis):
+            return cli_runner.invoke(available_tests, args)
+
+    def test_group_by_cluster_sorts_by_number(self, cli_runner: CliRunner, mock_sync_apis: Mock) -> None:
+        cases = {i: _case(i, []) for i in ("TC-ACE-1.10", "TC-ACE-1.2", "TC-ACE-1.1")}
+        result = self._run(cli_runner, mock_sync_apis, _collections("SDK YAML Tests", cases), ["--group-by-cluster"])
+
+        ids = result.output.split()
+        assert ids.index("TC-ACE-1.1") < ids.index("TC-ACE-1.2") < ids.index("TC-ACE-1.10")
+
+    @pytest.mark.parametrize("extra", [["--parameters"], ["--show-example"], ["-t", "TC-ACE-1.1"]])
+    def test_json_cannot_be_combined_with_the_text_views(
+        self, cli_runner: CliRunner, mock_sync_apis: Mock, extra: list[str]
+    ) -> None:
+        collections = _collections("SDK YAML Tests", {"TC-ACE-1.1": _case("TC-ACE-1.1", [])})
+        result = self._run(cli_runner, mock_sync_apis, collections, ["--json", *extra])
+
+        assert result.exit_code != 0
+        assert "--json cannot be combined" in result.output
+
+    @pytest.mark.parametrize("value", ["", " ", ",", " , "])
+    def test_empty_tests_list_is_rejected(self, cli_runner: CliRunner, mock_sync_apis: Mock, value: str) -> None:
+        collections = _collections("SDK YAML Tests", {"TC-ACE-1.1": _case("TC-ACE-1.1", [])})
+        result = self._run(cli_runner, mock_sync_apis, collections, ["--parameters", "-t", value])
+
+        assert result.exit_code != 0
+        assert "--tests-list contains no test case IDs" in result.output
+
+    def test_backend_without_parameters_is_not_reported_as_no_parameters(
+        self, cli_runner: CliRunner, mock_sync_apis: Mock
+    ) -> None:
+        old_backend = _collections("SDK YAML Tests", {"TC-ACE-1.1": _case("TC-ACE-1.1", None)})
+        result = self._run(cli_runner, mock_sync_apis, old_backend, ["--parameters", "-t", "TC-ACE-1.1"])
+
+        assert result.exit_code != 0
+        assert "did not send the parameters" in result.output
+        assert "No parameters" not in result.output
+
+    def test_example_leaves_out_python_values_with_spaces_or_empty(
+        self, cli_runner: CliRunner, mock_sync_apis: Mock
+    ) -> None:
+        param = api_models.TestParameter
+        cases = {
+            "TC_X_1_1": _case(
+                "TC_X_1_1",
+                [
+                    param(name="with_space", default="Access Control", type="string"),
+                    param(name="empty", default="", type="string"),
+                    param(name="plain", default="wifipaf", type="string"),
+                ],
+            )
+        }
+        result = self._run(
+            cli_runner, mock_sync_apis, _collections("SDK Python Tests", cases), ["--show-example", "-t", "TC_X_1_1"]
+        )
+
+        snippet = json.loads(result.output[result.output.index("{") : result.output.rindex("}") + 1])
+        assert snippet == {"test_parameters": {"string-arg": "plain:wifipaf"}}
+        assert "Not included, set them yourself: empty, with_space" in result.output
+
+    def test_example_discloses_conflicting_defaults(self, cli_runner: CliRunner, mock_sync_apis: Mock) -> None:
+        param = api_models.TestParameter
+        cases = {
+            "TC-ACE-1.1": _case("TC-ACE-1.1", [param(name="endpoint", default=0, type="int")]),
+            "TC-ACE-1.2": _case("TC-ACE-1.2", [param(name="endpoint", default=1, type="int")]),
+            "TC-ACE-1.3": _case("TC-ACE-1.3", [param(name="endpoint", default=0, type="int")]),
+        }
+        result = self._run(
+            cli_runner,
+            mock_sync_apis,
+            _collections("SDK YAML Tests", cases),
+            ["--show-example", "-t", "TC-ACE-1.1,TC-ACE-1.2,TC-ACE-1.3"],
+        )
+
+        snippet = json.loads(result.output[result.output.index("{") : result.output.rindex("}") + 1])
+        assert snippet == {"test_parameters": {"endpoint": 0}}  # the first default is used
+        assert "Conflicting defaults, the first one is used: endpoint (TC-ACE-1.1=0, TC-ACE-1.2=1)" in result.output
+
+    def test_example_has_no_conflict_notice_when_defaults_agree(
+        self, cli_runner: CliRunner, mock_sync_apis: Mock
+    ) -> None:
+        param = api_models.TestParameter
+        cases = {
+            "TC-ACE-1.1": _case("TC-ACE-1.1", [param(name="endpoint", default=0, type="int")]),
+            "TC-ACE-1.2": _case("TC-ACE-1.2", [param(name="endpoint", default=0, type="int")]),
+        }
+        result = self._run(
+            cli_runner,
+            mock_sync_apis,
+            _collections("SDK YAML Tests", cases),
+            ["--show-example", "-t", "TC-ACE-1.1,TC-ACE-1.2"],
+        )
+
+        assert "Conflicting defaults" not in result.output
