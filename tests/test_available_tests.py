@@ -753,7 +753,9 @@ class TestAvailableTestsParameters:
 
         # Not sent by the backend: unknown, which is not the same as a test that takes none
         assert test_cases["TC-CC-1.2"]["parameters"] is None
-        assert test_cases["TC-CC-1.1"]["parameters"] == [{"name": "PIXIT.FLAG", "type": "bool", "default": False}]
+        assert test_cases["TC-CC-1.1"]["parameters"] == [
+            {"name": "PIXIT.FLAG", "type": "bool", "default": False, "description": None, "required": None}
+        ]
 
     def test_tests_list_shows_parameters_of_the_selected_tests(
         self, cli_runner: CliRunner, mock_sync_apis: Mock
@@ -1196,3 +1198,66 @@ class TestAvailableTestsReviewFixes:
         )
 
         assert "Conflicting defaults" not in result.output
+
+
+@pytest.mark.unit
+@pytest.mark.cli
+class TestAvailableTestsDeclaredParameters:
+    """Parameters that a Python test declares with the SDK's @pixit have a description and a required flag."""
+
+    def _declared(self) -> Any:
+        param = api_models.TestParameter
+        cases = {
+            "TC_MESS_3_2": _case(
+                "TC_MESS_3_2",
+                [
+                    param(
+                        name="short_audio_uri",
+                        type="string",
+                        description="URI of an audio resource",
+                        required=True,
+                    ),
+                    param(
+                        name="audio_timeout_sec",
+                        type="int",
+                        default=60,
+                        description="Seconds to wait for each event",
+                        required=False,
+                    ),
+                    param(name="scanned", type="int", default=3),  # found by the scan: no description
+                ],
+            )
+        }
+        return _collections("SDK Python Tests", cases)
+
+    def _run(self, cli_runner: CliRunner, mock_sync_apis: Mock, args: list[str]) -> str:
+        api = mock_sync_apis.test_collections_api.read_test_collections_api_v1_test_collections__get
+        api.return_value = self._declared()
+        with patch("th_cli.commands.available_tests.SyncApis", return_value=mock_sync_apis):
+            result = cli_runner.invoke(available_tests, args)
+        assert result.exit_code == 0, result.output
+        return result.output
+
+    def test_listing_shows_required_and_the_description(self, cli_runner: CliRunner, mock_sync_apis: Mock) -> None:
+        lines = self._run(cli_runner, mock_sync_apis, ["--parameters", "-t", "TC_MESS_3_2"]).splitlines()
+
+        required = next(i for i, line in enumerate(lines) if "short_audio_uri" in line)
+        assert lines[required].rstrip().endswith("required")
+        assert lines[required + 1].strip() == "URI of an audio resource"
+
+        optional = next(i for i, line in enumerate(lines) if "audio_timeout_sec" in line)
+        assert "required" not in lines[optional]
+        assert "default: 60" in lines[optional]
+        assert lines[optional + 1].strip() == "Seconds to wait for each event"
+
+        scanned = next(i for i, line in enumerate(lines) if " scanned " in line)
+        assert "required" not in lines[scanned]
+        assert not lines[scanned + 1].strip() or "default" not in lines[scanned + 1]  # no description line
+
+    def test_example_names_the_required_parameters_apart(self, cli_runner: CliRunner, mock_sync_apis: Mock) -> None:
+        output = self._run(cli_runner, mock_sync_apis, ["--show-example", "-t", "TC_MESS_3_2"])
+
+        snippet = json.loads(output[output.index("{") : output.rindex("}") + 1])
+        assert snippet == {"test_parameters": {"int-arg": "audio_timeout_sec:60 scanned:3"}}
+        assert "Required, the test fails without them, set them yourself: short_audio_uri" in output
+        assert "Not included" not in output  # the only parameter left out is the required one

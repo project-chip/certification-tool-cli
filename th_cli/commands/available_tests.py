@@ -31,6 +31,7 @@ from th_cli.colorize import (
     TextTypeEnum,
     color_config,
     colorize_cmd_help,
+    colorize_error,
     colorize_header,
     colorize_help,
     colorize_warning,
@@ -292,7 +293,7 @@ def _is_python_test(test_case: Dict[str, Any]) -> bool:
     return "python" in test_case["collection"].lower()
 
 
-def _build_test_parameters(test_cases: List[Dict[str, Any]]) -> Tuple[Dict[str, Any], List[str], List[str]]:
+def _build_test_parameters(test_cases: List[Dict[str, Any]]) -> Tuple[Dict[str, Any], List[str], List[str], List[str]]:
     """Build the test_parameters of a project config that sets the parameters of these test cases.
 
     YAML parameters are keys of their own. Python parameters are passed to the SDK test runner through
@@ -302,11 +303,13 @@ def _build_test_parameters(test_cases: List[Dict[str, Any]]) -> Tuple[Dict[str, 
 
     Not included: a parameter with no default to start from, a Python parameter whose type has no typed
     argument (json), and a Python value that is empty or has spaces, as the backend splits the value of a
-    typed argument on spaces.
+    typed argument on spaces. Those that the test declares as required are named apart from the others,
+    since the test fails without them.
     """
     # (typed argument or "", name) -> rendered default -> (test ID, value), in the order they were found
     found: Dict[Tuple[str, str], Dict[str, Tuple[str, Any]]] = {}
     not_included: List[str] = []
+    required: List[str] = []
 
     for test_case in test_cases:
         python_test = _is_python_test(test_case)
@@ -314,6 +317,8 @@ def _build_test_parameters(test_cases: List[Dict[str, Any]]) -> Tuple[Dict[str, 
             name, default = parameter["name"], parameter["default"]
             if default is None:
                 not_included.append(name)
+                if parameter.get("required"):
+                    required.append(name)
             elif not python_test:
                 found.setdefault(("", name), {}).setdefault(jsonlib.dumps(default), (test_case["id"], default))
             else:
@@ -321,6 +326,8 @@ def _build_test_parameters(test_cases: List[Dict[str, Any]]) -> Tuple[Dict[str, 
                 value = str(default).lower() if isinstance(default, bool) else str(default)
                 if flag is None or not value or any(char.isspace() for char in value):
                     not_included.append(name)
+                    if parameter.get("required"):
+                        required.append(name)
                 else:
                     found.setdefault((flag, name), {}).setdefault(value, (test_case["id"], value))
 
@@ -339,17 +346,25 @@ def _build_test_parameters(test_cases: List[Dict[str, Any]]) -> Tuple[Dict[str, 
 
     for flag, pairs in typed_pairs.items():
         test_parameters[flag] = " ".join(pairs)
-    return test_parameters, sorted(set(not_included)), conflicts
+    must_set = sorted(set(required))
+    return test_parameters, sorted(set(not_included) - set(must_set)), must_set, conflicts
 
 
 def _generate_test_parameters_snippet(test_cases: List[Dict[str, Any]]) -> List[str]:
     """Show how to set the parameters of these test cases in the project config."""
-    test_parameters, not_included, conflicts = _build_test_parameters(test_cases)
+    test_parameters, not_included, must_set, conflicts = _build_test_parameters(test_cases)
     lines = [_label("Project config example") + " (test_parameters, with the defaults as values):"]
     if test_parameters:
         lines.extend(
             _style(line, color_config.get_text_color(TextTypeEnum.SUCCESS.value))
             for line in jsonlib.dumps({"test_parameters": test_parameters}, indent=2).splitlines()
+        )
+    if must_set:
+        lines.append(
+            colorize_error(
+                f"Required, the test fails without them, set them yourself: {', '.join(must_set)}. "
+                "A Python parameter is passed as NAME:<value> in the typed argument that matches its type."
+            )
         )
     if not_included:
         lines.append(
@@ -407,6 +422,8 @@ def _generate_parameters(
     suite_color = color_config.get_hierarchy_color(HierarchyEnum.TEST_SUITE.value)
     value_color = color_config.get_text_color(TextTypeEnum.SUCCESS.value)
     type_color = color_config.get_text_color(TextTypeEnum.WARNING.value)
+    required_color = color_config.get_text_color(TextTypeEnum.ERROR.value)
+    help_color = color_config.get_text_color(TextTypeEnum.HELP.value)
 
     title = "Test Case Parameters" + (f" - Cluster {cluster.upper()}" if cluster else "")
     lines: List[str] = [colorize_header(title), ""]
@@ -427,7 +444,11 @@ def _generate_parameters(
             name = _style(parameter["name"].ljust(name_width), "white", bold=True)
             type_ = _style((parameter["type"] or "-").ljust(type_width), type_color)
             default = _style(_format_parameter_value(parameter["default"]), value_color)
-            lines.append(f"    {name}  {type_}  default: {default}")
+            required_mark = f"  {_style('required', required_color, bold=True)}" if parameter.get("required") else ""
+            lines.append(f"    {name}  {type_}  default: {default}{required_mark}")
+            if parameter.get("description"):
+                # Under the name, indented past it, in the help color
+                lines.append(f"      {_style(parameter['description'], help_color)}")
         lines.append("")
 
     lines.extend(notices)
@@ -492,7 +513,13 @@ def _extract_test_cases(test_collections: Any) -> List[Dict[str, Any]]:
                     # a test that takes none
                     "parameters": (
                         [
-                            {"name": parameter.name, "type": parameter.type, "default": parameter.default}
+                            {
+                                "name": parameter.name,
+                                "type": parameter.type,
+                                "default": parameter.default,
+                                "description": parameter.description,
+                                "required": parameter.required,
+                            }
                             for parameter in test_case.parameters
                         ]
                         if "parameters" in test_case.model_fields_set and test_case.parameters is not None

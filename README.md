@@ -141,6 +141,9 @@ Notes:
 - `--json` cannot be combined with `--parameters`, `--show-example` or `--tests-list`, and `--tests-list` needs at
   least one ID. With a backend that does not send the parameters, the command fails instead of reporting that the
   tests take none.
+- Python tests that declare their parameters with the SDK's `@pixit` decorator are listed from the declaration. It
+  adds a description under the parameter, and a `required` marker when the test fails without it. A required
+  parameter with no default is named on a separate "Required ... set them yourself" line of the example.
 - `nodeId` and `cluster` of YAML tests are not listed, as the test runner ignores them as test parameters. For Python
   tests, parameters starting with `ci_only_` (switches of the SDK's own CI) are not listed.
 - For Python tests the list is best effort, as the SDK does not declare the parameters of a test. Runner options that
