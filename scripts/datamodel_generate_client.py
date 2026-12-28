@@ -128,16 +128,18 @@ class OpenAPIParser:
 
             # Determine if this is a file field
             # In OpenAPI, file uploads are typically: type=string, format=binary
-            is_file = (field_type == "string" and field_format == "binary")
+            is_file = field_type == "string" and field_format == "binary"
 
-            fields.append({
-                "name": field_name,
-                "type": field_type,
-                "format": field_format,
-                "is_file": is_file,
-                "required": field_name in required_fields,
-                "schema": field_schema,
-            })
+            fields.append(
+                {
+                    "name": field_name,
+                    "type": field_type,
+                    "format": field_format,
+                    "is_file": is_file,
+                    "required": field_name in required_fields,
+                    "schema": field_schema,
+                }
+            )
 
         return fields
 
@@ -358,7 +360,7 @@ class APIGenerator:
         # Generate sync class
         sync_class = self._generate_sync_api_class(class_name, endpoints)
 
-        content = f'''{imports}
+        content = f"""{imports}
 
 {base_class}
 
@@ -367,14 +369,14 @@ class APIGenerator:
 
 
 {sync_class}
-'''
+"""
 
         file_path.write_text(content)
         click.echo(f"  ✓ Generated {file_path.relative_to(self.output_dir.parent)}")
 
     def _generate_imports(self) -> str:
         """Generate import statements."""
-        return f'''#
+        return f"""#
 # Copyright (c) 2026 Project CHIP Authors
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
@@ -396,7 +398,7 @@ from typing import Coroutine, IO, TYPE_CHECKING, Any
 from {self.import_name} import models as m
 
 if TYPE_CHECKING:
-    from {self.import_name}.api_client import ApiClient'''
+    from {self.import_name}.api_client import ApiClient"""
 
     def _generate_base_api_class(self, class_name: str, endpoints: list[dict[str, Any]]) -> str:
         """Generate base API class with _build_for methods."""
@@ -408,11 +410,11 @@ if TYPE_CHECKING:
 
         methods_code = "\n\n".join(methods)
 
-        return f'''class _{class_name}:
+        return f"""class _{class_name}:
     def __init__(self, api_client: "ApiClient"):
         self.api_client = api_client
 
-{methods_code}'''
+{methods_code}"""
 
     def _generate_build_method(self, endpoint: dict[str, Any]) -> str:
         """Generate _build_for method for an endpoint."""
@@ -532,7 +534,9 @@ if TYPE_CHECKING:
                 body_lines.append("")
             else:
                 # JSON body - use model_dump for Pydantic v2
-                body_lines.append("        json_body = body.model_dump(mode='json') if hasattr(body, 'model_dump') else body")
+                body_lines.append(
+                    "        json_body = body.model_dump(mode='json') if hasattr(body, 'model_dump') else body"
+                )
                 body_lines.append("")
 
         # Build request call
@@ -563,8 +567,8 @@ if TYPE_CHECKING:
 
         method_body = "\n".join(body_lines)
 
-        return f'''    def _build_for_{operation_id}(self{sig_params_str}) -> Coroutine[Any, Any, {return_type}]:
-{method_body}'''
+        return f"""    def _build_for_{operation_id}(self{sig_params_str}) -> Coroutine[Any, Any, {return_type}]:
+{method_body}"""
 
     def _generate_async_api_class(self, class_name: str, endpoints: list[dict[str, Any]]) -> str:
         """Generate async API class."""
@@ -576,8 +580,8 @@ if TYPE_CHECKING:
 
         methods_code = "\n\n".join(methods)
 
-        return f'''class Async{class_name}(_{class_name}):
-{methods_code}'''
+        return f"""class Async{class_name}(_{class_name}):
+{methods_code}"""
 
     def _generate_async_method(self, endpoint: dict[str, Any]) -> str:
         """Generate async method."""
@@ -622,9 +626,9 @@ if TYPE_CHECKING:
         doc = endpoint.get("summary", "") or endpoint.get("description", "")
         docstring = f'"""\n        {doc}\n        """' if doc else ""
 
-        return f'''    async def {operation_id}(self{sig_params_str}) -> {return_type}:
+        return f"""    async def {operation_id}(self{sig_params_str}) -> {return_type}:
         {docstring}
-        return await self._build_for_{operation_id}({call_params_str})'''
+        return await self._build_for_{operation_id}({call_params_str})"""
 
     def _generate_sync_api_class(self, class_name: str, endpoints: list[dict[str, Any]]) -> str:
         """Generate sync API class."""
@@ -636,8 +640,8 @@ if TYPE_CHECKING:
 
         methods_code = "\n\n".join(methods)
 
-        return f'''class Sync{class_name}(_{class_name}):
-{methods_code}'''
+        return f"""class Sync{class_name}(_{class_name}):
+{methods_code}"""
 
     def _generate_sync_method(self, endpoint: dict[str, Any]) -> str:
         """Generate sync method."""
@@ -683,10 +687,10 @@ if TYPE_CHECKING:
         doc = endpoint.get("summary", "") or endpoint.get("description", "")
         docstring = f'"""\n        {doc}\n        """' if doc else ""
 
-        return f'''    def {operation_id}(self{sig_params_str}) -> {return_type}:
+        return f"""    def {operation_id}(self{sig_params_str}) -> {return_type}:
         {docstring}
         coroutine = self._build_for_{operation_id}({call_params_str})
-        return get_event_loop().run_until_complete(coroutine)'''
+        return get_event_loop().run_until_complete(coroutine)"""
 
     def _generate_api_client(self):
         """Generate main ApiClient class."""
@@ -703,7 +707,9 @@ if TYPE_CHECKING:
         for tag in tags:
             class_name = self._tag_to_class_name(tag)
             module_name = tag.replace("-", "_").replace(" ", "_")
-            api_imports.append(f"from {self.import_name}.api.{module_name}_api import Async{class_name}, Sync{class_name}")
+            api_imports.append(
+                f"from {self.import_name}.api.{module_name}_api import Async{class_name}, Sync{class_name}"
+            )
             async_init.append(f"        self.{module_name}_api = Async{class_name}(self.client)")
             sync_init.append(f"        self.{module_name}_api = Sync{class_name}(self.client)")
 
@@ -800,7 +806,7 @@ class ApiClient:
         """
         return get_event_loop().run_until_complete(self.request(type_=type_, **kwargs))
 
-    async def send(self, request: Request, type_: Type[T]) -> T | str | None:
+    async def send(self, request: Request, type_: Type[T] | None) -> T | str | None:
         response = await self.middleware(request, self.send_inner)
         if response.status_code in [200, 201, 204]:
             try:
@@ -846,7 +852,12 @@ class BaseMiddleware:
         click.echo(f"  ✓ Generated {api_client_file.relative_to(self.output_dir.parent)}")
 
     def _generate_exceptions(self):
-        """Generate exceptions module."""
+        """Generate exceptions module.
+
+        exceptions.py is written entirely from the template below. Change the template, not the
+        generated file: a hand edit of the output is lost the next time the client is generated
+        (that is how describe_error went missing once).
+        """
         click.echo("⚠️  Generating exceptions...")
 
         content = '''#
@@ -871,7 +882,28 @@ from httpx import Response
 
 class ApiException(Exception):
     """Base exception for API client errors."""
+
     pass
+
+
+def describe_error(error: BaseException) -> str:
+    """Describe an exception so the result is never empty.
+
+    Several httpx transport errors (ConnectError, ReadTimeout, ...) have an
+    empty str(), which used to leave messages ending in a bare colon. When
+    there is text it is kept as is, except for errors wrapped in a
+    ResponseHandlingException, where the class name is added so users can
+    tell a refused connection from a timeout.
+    """
+    wrapped = False
+    if isinstance(error, ResponseHandlingException):
+        wrapped = True
+        error = error.error
+    text = str(error).strip()
+    name = type(error).__name__
+    if not text:
+        return name
+    return f"{name}: {text}" if wrapped else text
 
 
 class ResponseHandlingException(ApiException):
@@ -879,7 +911,7 @@ class ResponseHandlingException(ApiException):
 
     def __init__(self, error: Exception):
         self.error = error
-        super().__init__(f"Error handling response: {error}")
+        super().__init__(f"Error handling response: {describe_error(error)}")
 
 
 class UnexpectedResponse(ApiException):
@@ -948,7 +980,9 @@ __all__ = [
         for tag in endpoints_by_tag.keys():
             class_name = self._tag_to_class_name(tag)
             module_name = tag.replace("-", "_").replace(" ", "_")
-            api_imports.append(f"from {self.import_name}.api.{module_name}_api import Async{class_name}, Sync{class_name}")
+            api_imports.append(
+                f"from {self.import_name}.api.{module_name}_api import Async{class_name}, Sync{class_name}"
+            )
             api_all.extend([f'"{class_name}"', f'"Async{class_name}"', f'"Sync{class_name}"'])
 
         api_imports_str = "\n".join(api_imports)

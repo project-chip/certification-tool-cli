@@ -37,13 +37,7 @@ class _TestCollectionsApi:
         self,
     ) -> Coroutine[Any, Any, m.RunnerOptions]:
         """
-        Retrieve the options accepted by the SDK Python test runner.
-
-        These are the names (without the leading dashes) that can be used as
-        `test_parameters` of Python tests. They are cached when the Python test files
-        are generated (backend startup and rescan). If the cache is unavailable,
-        `available` is false and `options` is empty: the test parameters of Python
-        tests are then not validated when a test run is created.
+        Read Runner Options
         """
         return self.api_client.request(
             type_=m.RunnerOptions, method="GET", url="/api/v1/test_collections/runner_options"
