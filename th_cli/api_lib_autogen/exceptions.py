@@ -33,8 +33,9 @@ def describe_error(error: BaseException) -> str:
     ResponseHandlingException, where the class name is added so users can
     tell a refused connection from a timeout.
     """
-    wrapped = isinstance(error, ResponseHandlingException)
-    if wrapped:
+    wrapped = False
+    if isinstance(error, ResponseHandlingException):
+        wrapped = True
         error = error.error
     text = str(error).strip()
     name = type(error).__name__

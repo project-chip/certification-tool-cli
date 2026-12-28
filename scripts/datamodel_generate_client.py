@@ -806,7 +806,7 @@ class ApiClient:
         """
         return get_event_loop().run_until_complete(self.request(type_=type_, **kwargs))
 
-    async def send(self, request: Request, type_: Type[T]) -> T | str | None:
+    async def send(self, request: Request, type_: Type[T] | None) -> T | str | None:
         response = await self.middleware(request, self.send_inner)
         if response.status_code in [200, 201, 204]:
             try:
@@ -895,8 +895,9 @@ def describe_error(error: BaseException) -> str:
     ResponseHandlingException, where the class name is added so users can
     tell a refused connection from a timeout.
     """
-    wrapped = isinstance(error, ResponseHandlingException)
-    if wrapped:
+    wrapped = False
+    if isinstance(error, ResponseHandlingException):
+        wrapped = True
         error = error.error
     text = str(error).strip()
     name = type(error).__name__
