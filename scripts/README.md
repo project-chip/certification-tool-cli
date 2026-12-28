@@ -43,6 +43,14 @@ th_cli/api_lib_autogen/
     └── ...
 ```
 
+### Do not edit the generated files by hand
+
+Everything in `th_cli/api_lib_autogen/` is rewritten each time the client is generated, so a hand edit is lost.
+`exceptions.py` is written from a template in `datamodel_generate_client.py` (`_generate_exceptions`): to change it,
+change the template. `tests/test_client_generator.py` fails if the template and the committed file differ. Method
+docstrings come from the `summary` of each endpoint in the OpenAPI spec, so change the endpoint in the backend, not the
+generated API file.
+
 ### Requirements
 
 Install the development dependencies:
