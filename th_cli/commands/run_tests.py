@@ -21,6 +21,7 @@ import socket as _socket
 from typing import Any
 
 import click
+from click.shell_completion import CompletionItem
 
 import th_cli.api_lib_autogen.models as m
 import th_cli.test_run.camera.two_way_talk_handler as _twt_mod
@@ -31,9 +32,11 @@ from th_cli.async_cmd import async_cmd
 from th_cli.client import get_client
 from th_cli.colorize import (
     colorize_cmd_help,
+    colorize_error,
     colorize_header,
     colorize_help,
     colorize_key_value,
+    colorize_success,
     colorize_warning,
     italic,
     set_colors_enabled,
@@ -41,16 +44,17 @@ from th_cli.colorize import (
 from th_cli.config import config as th_config
 from th_cli.exceptions import CLIError, handle_api_error
 from th_cli.test_run.camera.two_way_talk_handler import TwoWayTalkHandler
-from th_cli.test_run.websocket import TestRunSocket
+from th_cli.test_run.websocket import IncompleteTestRunError, TestRunSocket
 from th_cli.utils import (
     DEFAULT_CLI_PROJECT_NAME,
     build_test_selection,
     convert_nested_to_dict,
     load_json_config,
+    load_tc_params_mapping,
     merge_configs,
     read_pics_config,
 )
-from th_cli.validation import validate_directory_path, validate_file_path, validate_test_ids
+from th_cli.validation import validate_directory_path, validate_file_path, validate_tc_params_file, validate_test_ids
 
 # Constants
 JSON_INDENT = 2
@@ -59,16 +63,82 @@ JSON_INDENT = 2
 TWO_WAY_TALK_TEST_IDS: frozenset[str] = frozenset({"TC_WEBRTC_1_6"})
 
 
+def _complete_test_ids(ctx: click.Context, param: click.Parameter, incomplete: str) -> list[CompletionItem]:
+    """Complete a single test ID; lists of multiple tests are not completed."""
+    if "," in incomplete:
+        return []
+    try:
+        client = get_client(timeout=3)
+        try:
+            from th_cli.api_lib_autogen.api_client import SyncApis
+
+            if tests := SyncApis(client).test_collections_api.read_test_collections_api_v1_test_collections__get():
+                from th_cli.commands.available_tests import _extract_test_cases
+
+                return [
+                    CompletionItem(item["id"])
+                    for item in _extract_test_cases(tests)
+                    if item["id"].startswith(incomplete)
+                ]
+        finally:
+            client.close()
+    except Exception:
+        return []
+    return []
+
+
+class _RunTestsCommand(click.Command):
+    """Command that only treats arguments after a literal ``--`` as test parameters.
+
+    Options before ``--`` are parsed strictly, so a typo such as ``--prompt_timeout``
+    fails with "No such option" (plus a suggestion) instead of being forwarded to the
+    test runner as an extra test parameter. Everything after ``--`` is kept untouched
+    in ``ctx.args`` for ``_parse_extra_args``.
+    """
+
+    def parse_args(self, ctx: click.Context, args: list[str]) -> list[str]:
+        if "--" in args:
+            separator = args.index("--")
+            cli_args, inline_args = args[:separator], args[separator + 1 :]
+        else:
+            cli_args, inline_args = args, []
+        remaining = super().parse_args(ctx, cli_args)
+        self._reject_misplaced_options(ctx, inline_args)
+        ctx.args = inline_args
+        return remaining
+
+    def _reject_misplaced_options(self, ctx: click.Context, inline_args: list[str]) -> None:
+        """Fail if an option of this command was put after ``--``.
+
+        After ``--`` everything goes to the test runner, which would reject (or
+        ignore) e.g. ``-- --prompt-timeout 5``. Dashes and underscores are treated
+        alike, so the common ``--prompt_timeout`` typo is caught too.
+        """
+        own_options = {
+            opt.lstrip("-").replace("_", "-")
+            for param in self.params
+            for opt in (*param.opts, *param.secondary_opts)
+            if opt.startswith("--")
+        }
+        for arg in inline_args:
+            if arg.startswith("--") and arg[2:].replace("_", "-") in own_options:
+                raise click.UsageError(
+                    f"'{arg}' is an option of run-tests, not a test parameter: " "pass it before the '--' separator.",
+                    ctx,
+                )
+
+
 @click.command(
+    cls=_RunTestsCommand,
     no_args_is_help=True,
     short_help=colorize_help("CLI execution of a test run"),
     help=colorize_cmd_help("run_tests", "CLI execution of a test run from selected tests"),
-    context_settings={"ignore_unknown_options": True, "allow_extra_args": True},
 )
 @click.option(
     "--tests-list",
     "-t",
     required=True,
+    shell_complete=_complete_test_ids,
     help=colorize_help("List of test cases to execute. For example: TC-ACE-1.1,TC_ACE_1_3"),
 )
 @click.option(
@@ -93,10 +163,27 @@ TWO_WAY_TALK_TEST_IDS: frozenset[str] = frozenset({"TC_WEBRTC_1_6"})
     help=colorize_help("Directory containing PICS XML configuration files. If not provided, no PICS will be used."),
 )
 @click.option(
+    "--tc-params-file",
+    "-m",
+    type=click.Path(file_okay=True, dir_okay=False),
+    help=colorize_help(
+        "Path to a JSON file that maps TC IDs to their test_parameters "
+        "(e.g. int-arg, string-arg, timeout). Entries are matched "
+        "case-insensitively with separators - _ . normalised. "
+        "TC IDs not found in the file are silently skipped."
+        "\n\n\b\nNOTE — Configuration precedence (lowest → highest priority):\n"
+        "  1. Project config        (persistent, from TH project)\n"
+        "  2. --tc-params-file      ← this option\n"
+        "  3. --config file         (execution-only override)\n"
+        "  4. -- inline args        (e.g. -- --int-arg PIXIT.X:1)\n"
+        "\nHigher-priority sources always win on conflicting keys."
+    ),
+)
+@click.option(
     "--project-id",
     type=int,
     help=colorize_help(
-        "Project ID that this test run belongs to. " "If not provided, uses the default 'CLI Execution Project' in TH."
+        "Project ID that this test run belongs to. " "If not provided, uses the default 'CLI Project Execution' in TH."
     ),
 )
 @click.option(
@@ -109,6 +196,13 @@ TWO_WAY_TALK_TEST_IDS: frozenset[str] = frozenset({"TC_WEBRTC_1_6"})
     is_flag=True,
     help=colorize_help("Disable real-time log streaming via web browser (enabled by default)."),
 )
+@click.option(
+    "--prompt-timeout",
+    type=int,
+    help=colorize_help(
+        "Override the user-prompt response timeout in seconds for this run only " "(th_config.prompt_timeout_seconds)."
+    ),
+)
 @async_cmd
 @click.pass_context
 async def run_tests(
@@ -117,9 +211,11 @@ async def run_tests(
     tests_list: str,
     config: str | None = None,
     pics_config_folder: str | None = None,
+    tc_params_file: str | None = None,
     project_id: int | None = None,
     no_color: bool = False,
     no_streaming: bool = False,
+    prompt_timeout: int | None = None,
 ) -> None:
     """Execute a CLI test run from selected test cases.
 
@@ -129,11 +225,15 @@ async def run_tests(
         tests_list: Comma-separated list of test case identifiers
         config: Optional path to JSON configuration file
         pics_config_folder: Optional path to directory containing PICS XML files
+        tc_params_file: Optional path to TC parameters mapping JSON file
         project_id: Optional project ID for the test run
         no_color: Flag to disable colored output
+        prompt_timeout: Optional override for the user-prompt response timeout (seconds)
 
     Raises:
-        CLIError: If there are validation or execution errors
+        CLIError: If there are validation or execution errors (e.g. bad config, API/connection
+            failures). This is distinct from individual test case failures, which are reported
+            via the results summary and a non-zero process exit code instead.
     """
     # Extract and parse extra arguments from context (args after --)
     extra_test_params = _parse_extra_args(list(ctx.args)) if ctx.args else {}
@@ -153,8 +253,17 @@ async def run_tests(
         pics_path = validate_directory_path(pics_config_folder, must_exist=True)
         pics_config_folder = str(pics_path)
 
+    if tc_params_file:
+        tc_params_path = validate_tc_params_file(tc_params_file)
+        tc_params_file = str(tc_params_path)
+
     client = None
     _webrtc_handler = None
+    # Set when at least one test case ended in FAILED/ERROR, so run-tests can be used as a
+    # CI gate. Checked and acted on after the try/except/finally below so that a test-case
+    # failure is never mistaken for (or reported through) the CLIError/infrastructure-failure
+    # path.
+    exit_code = 0
     try:
         client = get_client()
         async_apis = AsyncApis(client)
@@ -171,9 +280,11 @@ async def run_tests(
         project_config = await _get_project_config(async_apis, cli_project)
         project_config_dict = convert_nested_to_dict(project_config)
 
-        # Create execution config. If a config file is provided, merge it with the
-        # project config. Otherwise, just use a copy of the project config.
-        # This avoids modifying the original project_config_dict.
+        # Create execution config. If a config file is provided, load it separately
+        # so its test_parameters can be re-applied after the mapping file merge
+        # (keeping the correct priority order: project < mapping file < --config).
+        # Without a config file we just deep-copy the project config.
+        config_data: dict[str, Any] | None = None
         if config:
             config_data = load_json_config(config)
             test_run_config = merge_configs(project_config_dict, config_data)
@@ -192,6 +303,48 @@ async def run_tests(
             execution_pics = await _get_project_pics(cli_project)
             click.echo(colorize_key_value("PICS Used (From Project)", json.dumps(execution_pics, indent=JSON_INDENT)))
 
+        # Auto-populate test_parameters from a TC params mapping file.
+        # Priority (low → high): project config < mapping file < --config < -- inline args
+        #
+        # At this point test_run_config already contains the result of
+        # merge_configs(project, --config), so we can't tell which
+        # test_parameters came from the project and which from --config.
+        # To honour the correct priority we:
+        #   1. Start from the project-only test_parameters (lowest priority).
+        #   2. Layer the mapping file on top.
+        #   3. Re-apply --config test_parameters on top of that.
+        if tc_params_file:
+            mapping_params, missing_ids = load_tc_params_mapping(tc_params_file, validated_test_ids)
+            if missing_ids:
+                click.echo(
+                    colorize_warning(
+                        f"TC params mapping: no entry found for "
+                        f"{', '.join(missing_ids)} — "
+                        "using existing config or defaults for those tests"
+                    )
+                )
+            if mapping_params:
+                click.echo(
+                    colorize_key_value(
+                        "TC Params from Mapping File (Execution Only)",
+                        json.dumps(mapping_params, indent=JSON_INDENT),
+                    )
+                )
+                if "test_parameters" not in test_run_config or test_run_config["test_parameters"] is None:
+                    test_run_config["test_parameters"] = {}
+
+                # Step 1+2: project params then mapping file (mapping wins over project).
+                project_test_params = project_config_dict.get("test_parameters") or {}
+                test_run_config["test_parameters"] = {
+                    **project_test_params,
+                    **mapping_params,
+                }
+
+                # Step 3: re-apply --config test_parameters so they win over the mapping.
+                if config_data:
+                    config_test_params = config_data.get("test_parameters") or {}
+                    test_run_config["test_parameters"].update(config_test_params)
+
         # Merge extra test parameters if provided (temporary for this execution only)
         if extra_test_params:
             click.echo(
@@ -203,9 +356,18 @@ async def run_tests(
                 test_run_config["test_parameters"] = {}
             test_run_config["test_parameters"].update(extra_test_params)
 
+        # Override the user-prompt timeout if provided (execution-only, not persisted)
+        if prompt_timeout is not None:
+            click.echo(colorize_key_value("Prompt Timeout Used (Execution Only)", f"{prompt_timeout}s"))
+            test_run_config = merge_configs(test_run_config, {"th_config": {"prompt_timeout_seconds": prompt_timeout}})
+
         # Retrieve available test collections to build test selection
         test_collections = await test_collections_api.read_test_collections_api_v1_test_collections__get()
-        selected_tests_dict = build_test_selection(test_collections, validated_test_ids)
+        selected_tests_dict, unmatched_test_ids = build_test_selection(test_collections, validated_test_ids)
+        if unmatched_test_ids:
+            raise CLIError(
+                f"No matching test case found for: {', '.join(unmatched_test_ids)} — aborting before starting the run"
+            )
 
         click.echo(colorize_key_value("Selected tests", json.dumps(selected_tests_dict, indent=JSON_INDENT)))
 
@@ -243,6 +405,28 @@ async def run_tests(
         new_test_run = await _start_test_run(async_apis, new_test_run)
         socket.run = new_test_run
         await socket_task
+
+        # Defense in depth: connect_websocket() already raises IncompleteTestRunError
+        # if the connection dropped before the run reached a terminal state. This
+        # covers the other way results can be incomplete - the terminal TestRunUpdate
+        # arrived, but fewer test_case updates were tallied than were selected (e.g.
+        # a case update was dropped in transit). Either way, don't trust a partial
+        # tally as a genuine pass/fail summary.
+        expected_count = socket.expected_test_case_count()
+        actual_count = len(socket.test_case_final_states)
+        if actual_count < expected_count:
+            raise IncompleteTestRunError(
+                f"Test run finished, but only {actual_count} of {expected_count} selected "
+                "test case(s) have results; the run may have been interrupted."
+            )
+
+        results_summary = socket.format_results_summary()
+        click.echo("")
+        if socket.has_test_failures():
+            click.echo(colorize_error(f"Results: {results_summary}"))
+            exit_code = 1
+        else:
+            click.echo(colorize_success(f"Results: {results_summary}"))
         click.echo(colorize_key_value("Log output in", italic(log_path)))
     except CLIError:
         raise  # Re-raise CLI errors
@@ -251,11 +435,14 @@ async def run_tests(
     finally:
         # Stop log streaming
         test_logging.stop_log_streaming()
-        
+
         if client:
             await client.aclose()
         if _webrtc_handler:
             _webrtc_handler.stop()
+
+    if exit_code:
+        ctx.exit(exit_code)
 
 
 async def _get_cli_project(async_apis: AsyncApis, project_id: int | None = None) -> m.Project:

@@ -29,22 +29,28 @@ logger.level(CHIPTOOL_LEVEL, no=21, icon="🤖", color="<cyan>")
 PYTHON_TEST_LEVEL = "PYTHON_TEST"
 logger.level(PYTHON_TEST_LEVEL, no=22, icon="🐍", color="<cyan>")
 
+# Add custom logger for DUT commissioning behavior of a test case.
+# NOTE: must match the level registered by the backend (app/test_engine/logger.py),
+# otherwise logger.log(record.level, ...) raises ValueError for unknown levels.
+COMMISSIONING_LEVEL = "COMMISSIONING"
+logger.level(COMMISSIONING_LEVEL, no=23, icon="🔑", color="<magenta><bold>")
+
 # Global reference to log stream handler (if enabled)
 _log_stream_handler: Optional["LogStreamHandler"] = None
 
 
 def configure_logger_for_run(title: str, enable_log_streaming: bool = False) -> str:
     """Configure logger for a test run.
-    
+
     Args:
         title: Title of the test run
         enable_log_streaming: Whether to enable real-time log streaming
-        
+
     Returns:
         Path to the log file
     """
     global _log_stream_handler
-    
+
     # Reset (Remove all sinks from logger)
     logger.remove()
 
@@ -54,7 +60,12 @@ def configure_logger_for_run(title: str, enable_log_streaming: bool = False) -> 
         f"test_run_{title}_{timestamp}.log",
     )
 
-    logger.add(log_path, enqueue=True, format=config.log_config.format, mode="w")
+    # enqueue=False: write the file synchronously. With enqueue=True every
+    # line is pickled onto a multiprocessing queue and handed to a worker
+    # thread, which costs ~3x more per line than the write itself and is what
+    # limits how fast the CLI can drain a large run's log records. Loguru
+    # still serialises concurrent writers with a per-handler lock.
+    logger.add(log_path, enqueue=False, format=config.log_config.format, mode="w")
 
     # Add streaming sink if enabled
     if enable_log_streaming:
@@ -69,16 +80,19 @@ def configure_logger_for_run(title: str, enable_log_streaming: bool = False) -> 
                 try:
                     record = message.record
                     _log_stream_handler.add_log_entry(
-                        message=record["message"],
-                        level=record["level"].name,
-                        timestamp=record["time"].isoformat()
+                        message=record["message"], level=record["level"].name, timestamp=record["time"].isoformat()
                     )
                 except Exception:
                     # Silently fail to avoid disrupting logging
                     pass
 
-            # Add sink with enqueue=True to prevent re-entrancy and catch=True to suppress errors
-            logger.add(stream_sink, format="{message}", catch=True)
+            # enqueue=True: run stream_sink on loguru's dedicated worker
+            # thread rather than synchronously on the caller. Without it,
+            # this sink runs inline on whichever thread logged the message -
+            # including the SSE-server thread when it logs its own send
+            # progress (logs_http_server.py), which then re-enters this same
+            # sink/queue from inside itself.
+            logger.add(stream_sink, format="{message}", enqueue=True, catch=True)
             logger.info(f"Real-time log streaming enabled: {viewer_url}")
 
         except Exception as e:
@@ -94,6 +108,12 @@ def stop_log_streaming():
 
     if _log_stream_handler:
         try:
+            # stream_sink runs via enqueue=True, on loguru's worker thread.
+            # complete() blocks until everything already queued has been
+            # delivered, so the last log lines aren't dropped by stopping
+            # the handler (which makes add_log_entry() a no-op) while some
+            # are still in flight.
+            logger.complete()
             _log_stream_handler.stop()
             logger.info("Log streaming stopped")
         except Exception as e:
@@ -113,10 +133,17 @@ def set_download_run_id(run_id: int) -> None:
 
 def get_log_stream_url() -> Optional[str]:
     """Get the URL for the log viewer if streaming is enabled.
-    
+
     Returns:
         URL string or None if streaming is not enabled
     """
     if _log_stream_handler and _log_stream_handler.is_running:
         return _log_stream_handler._get_log_viewer_url()
+    return None
+
+
+def get_log_stream_handler() -> Optional["LogStreamHandler"]:
+    """Return the active LogStreamHandler, or None if streaming is disabled."""
+    if _log_stream_handler and _log_stream_handler.is_running:
+        return _log_stream_handler
     return None

@@ -171,7 +171,7 @@ class OpenAPIParser:
             ref = schema["$ref"]
             model_name = ref.split("/")[-1]
             if model_name.startswith("Body_"):
-            # TODO: handle schema names that conflicts with the models names.
+                # TODO: handle schema names that conflict with the models names.
                 model_name = "".join(word.capitalize() for word in model_name.split("_"))
             if resolve_ref:
                 return f"m.{model_name}"
@@ -436,21 +436,18 @@ if TYPE_CHECKING:
         return_type = self.parser.get_response_type(responses)
 
         # Generate method signature
-        sig_params = []
+        req_sig, opt_sig = [], []
         if body_info:
-            type_hint = body_info["type"]
-            if not body_info["required"]:
-                type_hint = f"{type_hint} | None"
-                sig_params.append(f"body: {type_hint} = None")
+            if body_info["required"]:
+                req_sig.append(f"body: {body_info['type']}")
             else:
-                sig_params.append(f"body: {type_hint}")
-        
+                opt_sig.append(f"body: {body_info['type']} | None = None")
         for p in params:
-            type_hint = f"{p['type']} | None" if not p["required"] else p["type"]
-            default = " = None" if not p["required"] else ""
-            sig_params.append(f"{p['name']}: {type_hint}{default}")
-
-        sig_params_str = ", ".join(sig_params)
+            if p["required"]:
+                req_sig.append(f"{p['name']}: {p['type']}")
+            else:
+                opt_sig.append(f"{p['name']}: {p['type']} | None = None")
+        sig_params_str = ", ".join(req_sig + opt_sig)
         if sig_params_str:
             sig_params_str = ", " + sig_params_str
 
@@ -599,24 +596,23 @@ if TYPE_CHECKING:
         return_type = self.parser.get_response_type(responses)
 
         # Generate method signature
-        sig_params = []
+        req_sig, opt_sig = [], []
         call_params = []
         if body_info:
-            type_hint = body_info["type"]
-            if not body_info["required"]:
-                type_hint = f"{type_hint} | None"
-                sig_params.append(f"body: {type_hint} = None")
+            if body_info["required"]:
+                req_sig.append(f"body: {body_info['type']}")
             else:
-                sig_params.append(f"body: {type_hint}")
+                opt_sig.append(f"body: {body_info['type']} | None = None")
             call_params.append("body=body")
 
         for p in params:
-            type_hint = f"{p['type']} | None" if not p["required"] else p["type"]
-            default = " = None" if not p["required"] else ""
-            sig_params.append(f"{p['name']}: {type_hint}{default}")
+            if p["required"]:
+                req_sig.append(f"{p['name']}: {p['type']}")
+            else:
+                opt_sig.append(f"{p['name']}: {p['type']} | None = None")
             call_params.append(f"{p['name']}={p['name']}")
 
-        sig_params_str = ", ".join(sig_params)
+        sig_params_str = ", ".join(req_sig + opt_sig)
         if sig_params_str:
             sig_params_str = ", " + sig_params_str
 
@@ -660,25 +656,24 @@ if TYPE_CHECKING:
         return_type = self.parser.get_response_type(responses)
 
         # Generate method signature
-        sig_params = []
+        req_sig, opt_sig = [], []
         call_params = []
 
         if body_info:
-            type_hint = body_info["type"]
-            if not body_info["required"]:
-                type_hint = f"{type_hint} | None"
-                sig_params.append(f"body: {type_hint} = None")
+            if body_info["required"]:
+                req_sig.append(f"body: {body_info['type']}")
             else:
-                sig_params.append(f"body: {type_hint}")
+                opt_sig.append(f"body: {body_info['type']} | None = None")
             call_params.append("body=body")
-        
+
         for p in params:
-            type_hint = f"{p['type']} | None" if not p["required"] else p["type"]
-            default = " = None" if not p["required"] else ""
-            sig_params.append(f"{p['name']}: {type_hint}{default}")
+            if p["required"]:
+                req_sig.append(f"{p['name']}: {p['type']}")
+            else:
+                opt_sig.append(f"{p['name']}: {p['type']} | None = None")
             call_params.append(f"{p['name']}={p['name']}")
 
-        sig_params_str = ", ".join(sig_params)
+        sig_params_str = ", ".join(req_sig + opt_sig)
         if sig_params_str:
             sig_params_str = ", " + sig_params_str
 
@@ -805,15 +800,19 @@ class ApiClient:
         """
         return get_event_loop().run_until_complete(self.request(type_=type_, **kwargs))
 
-    async def send(self, request: Request, type_: Type[T]) -> T | str:
+    async def send(self, request: Request, type_: Type[T]) -> T | str | None:
         response = await self.middleware(request, self.send_inner)
-        if response.status_code in [200, 201]:
+        if response.status_code in [200, 201, 204]:
             try:
                 # Use Pydantic v2 TypeAdapter for validation
+                if response.status_code == 204:
+                    return None
+                if type_ is None:
+                    return response.text
                 adapter = TypeAdapter(type_)
                 if type_ == bytes:
                     return adapter.validate_python(response.content)
-                return adapter.validate_python(response.json()) if type_ else response.text
+                return adapter.validate_python(response.json())
             except Exception as e:
                 raise ResponseHandlingException(e)
         raise UnexpectedResponse.for_response(response)
@@ -1015,9 +1014,9 @@ def main(input_spec: str, output_dir: str, import_name: str, verbose: bool):
     type-safe API client code with no postprocessing required.
 
     Example:
-        python scripts/generate_client_v2.py --input openapi.json
+        python scripts/datamodel_generate_client.py --input openapi.json
 
-        python scripts/generate_client_v2.py --input http://localhost/api/v1/openapi.json
+        python scripts/datamodel_generate_client.py --input http://localhost/api/v1/openapi.json
     """
     try:
         output_path = Path(output_dir)
