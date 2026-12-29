@@ -18,7 +18,15 @@
 import click
 
 from th_cli.colorize import colorize_cmd_help, colorize_error, colorize_key_value
-from th_cli.commands import abort_testing, available_tests, project, run_tests, test_run_execution, test_runner_status
+from th_cli.commands import (
+    abort_testing,
+    available_tests,
+    project,
+    rescan_tests,
+    run_tests,
+    test_run_execution,
+    test_runner_status,
+)
 from th_cli.utils import get_cli_sha, get_cli_version, get_versions
 
 
@@ -43,8 +51,28 @@ def get_extended_help() -> str:
     return help_text
 
 
+def _print_version(ctx: click.Context, param: click.Parameter, value: bool) -> None:
+    """Eager --version callback.
+
+    Computed lazily (only when --version is actually passed) so that other
+    invocations (--help, subcommands, etc.) don't pay the cost of a server
+    round-trip in get_extended_help() -> get_versions().
+    """
+    if not value or ctx.resilient_parsing:
+        return
+    click.echo(get_extended_help())
+    ctx.exit()
+
+
 @click.group(help=colorize_cmd_help("th-cli", "A CLI tool for Matter Test Harness"))
-@click.version_option(message=get_extended_help())
+@click.option(
+    "--version",
+    is_flag=True,
+    expose_value=False,
+    is_eager=True,
+    callback=_print_version,
+    help="Show the version and exit.",
+)
 def root() -> None:
     pass
 
@@ -52,6 +80,7 @@ def root() -> None:
 root.add_command(abort_testing)
 root.add_command(available_tests)
 root.add_command(project)
+root.add_command(rescan_tests)
 root.add_command(run_tests)
 root.add_command(test_run_execution)
 root.add_command(test_runner_status)

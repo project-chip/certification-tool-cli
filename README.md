@@ -72,7 +72,7 @@ Optional:
   
   This allows the same JSON file to work with `project create`, `project update`, and `run-tests` commands. If not provided, the project's default configuration will be used.
 - `--pics-config-folder`: Path to the folder that contains PICS files. If not specified, no PICS file will be used.
-- `--project-id`: Project ID that this test run belongs to. If not provided, uses the default 'CLI Execution Project' in TH.
+- `--project-id`: Project ID that this test run belongs to. If not provided, uses the default 'CLI Project Execution' in TH.
 - `--no-color`: Disable all colors from the CLI's output text of this test run execution
 - `-- <extra-sdk-args>`: Pass additional arguments directly to the SDK container Python tests. Use the double dash (`--`) separator followed by any SDK test arguments. These arguments will be added to every Python test execution in the run.
 
@@ -137,33 +137,70 @@ Common SDK test arguments you might want to use for example:
 
 **Note:** These extra arguments are applied to ALL Test Cases in the test run. Invalid arguments could cause test failures, so ensure the arguments are valid for the SDK test framework.
 
-### test-run-execution-history
+### Test Run Execution
 
-Run `th-cli test-run-execution-history` to fetch the history of test runs. Use `--skip` and `--limit` for pagination
+Run `th-cli test-run-execution` to fetch the history of test runs. Use `--skip` and `--limit` for pagination
 
-Run `th-cli test-run-execution-history --id {id}` with a test run execution id to fetch the information for that test run.
+Run `th-cli test-run-execution --id {id}` with a test run execution id to fetch the information for that test run.
 
 For JSON respond, add `--json` to the command.
 
-### create-project
+### Test Run Execution Repeat
 
-Run `th-cli create-project --name {project name} --config {config file}` to create a new project. Project name is required.
+Run `th-cli test-run-execution repeat --id {id}` to create a new test run execution with
+the same selected tests and config as an existing one, then start it and attach to it the
+same way `run-tests` does (and the frontend's "Repeat" action does): streaming live test
+progress and forwarding any user prompts to this terminal. Use `--title` to override the
+generated title (defaults to the original title with an updated timestamp; the backend
+always appends a timestamp regardless). As with `run-tests`, `--no-color` disables colored
+output and `--no-streaming` disables the real-time web log viewer (enabled by default) for
+the new execution.
 
-### list-projects
+### Test Run Execution Export
 
-Run `th-cli list-projects` to fetch projects. Use `--skip` and `--limit` for pagination. Use `--archived` to fetch archived projects only.
+Run `th-cli test-run-execution export --id {id}` to export a test run execution's config
+and results to a JSON file. Use `--output-file` to override the default filename
+(`<execution-title>-execution.json`).
+
+### Test Run Execution Import
+
+Run `th-cli test-run-execution import --file {file} --project-id {id}` to import a test
+run execution previously written by `test-run-execution export` into the given project.
+The backend rejects the import if the file's `db_revision` doesn't match the destination
+instance's current database revision.
+
+### Project Create
+
+Run `th-cli project create --name {project name} --config {config file}` to create a new project. Project name is required.
+
+### Project List
+
+Run `th-cli projects list` to fetch projects. Use `--skip` and `--limit` for pagination. Use `--archived` to fetch archived projects only.
 
 Run `th-cli list-projects --id {id}` with a project id to fetch the information for that specific project.
 
 For JSON respond, add `--json` to the command.
 
-### delete-project
+### Project Delete
 
-Run `th-cli delete-project --id {id}` to delete a project.
+Run `th-cli project delete --id {id}` to delete a project.
 
-### update-project
+### Project Udpdate
 
-Run `th-cli update-project --id {id} --config {config file}` to update a project. Both parameters are required. Config must be a full test environment config file.
+Run `th-cli project update --id {id} --config {config file}` to update a project. Both parameters are required. Config must be a full test environment config file.
+
+### Project Edit
+
+Run `th-cli project edit --id {id}` to interactively edit a project's config in your
+local editor ($VISUAL/$EDITOR). Only the `config` portion is editable. On save, the
+CLI checks for new/unknown keys not present in the original config (the backend does
+not reject all unknown fields) and asks for confirmation before persisting. If the
+JSON is invalid or the server rejects the change, the editor reopens with your last
+edit preserved so nothing is lost.
+
+The editor used is picked from the `$VISUAL` environment variable first, then `$EDITOR`,
+falling back to `vim`/`nano`/`vi` if neither is set. To use a different editor, set one
+of these before running the command, e.g. `EDITOR=nano th-cli project edit --id {id}`.
 
 ## Command Colors
 By default, the CLI application presents colored texts for all the available commands, specially for the log of test run executions from the `th-cli run-tests` command.

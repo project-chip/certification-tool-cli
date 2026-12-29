@@ -25,7 +25,6 @@ from th_cli.api_lib_autogen.api.projects_api import AsyncProjectsApi, SyncProjec
 from th_cli.api_lib_autogen.api.test_collections_api import AsyncTestCollectionsApi, SyncTestCollectionsApi
 from th_cli.api_lib_autogen.api.test_run_configs_api import AsyncTestRunConfigsApi, SyncTestRunConfigsApi
 from th_cli.api_lib_autogen.api.test_run_executions_api import AsyncTestRunExecutionsApi, SyncTestRunExecutionsApi
-from th_cli.api_lib_autogen.api.utils_api import AsyncUtilsApi, SyncUtilsApi
 from th_cli.api_lib_autogen.api.version_api import AsyncVersionApi, SyncVersionApi
 from th_cli.api_lib_autogen.exceptions import ResponseHandlingException, UnexpectedResponse
 
@@ -42,7 +41,6 @@ class AsyncApis(Generic[ClientT]):
         self.test_run_executions_api = AsyncTestRunExecutionsApi(self.client)
         self.test_run_configs_api = AsyncTestRunConfigsApi(self.client)
         self.version_api = AsyncVersionApi(self.client)
-        self.utils_api = AsyncUtilsApi(self.client)
         self.devices_api = AsyncDevicesApi(self.client)
 
 
@@ -56,7 +54,6 @@ class SyncApis(Generic[ClientT]):
         self.test_run_executions_api = SyncTestRunExecutionsApi(self.client)
         self.test_run_configs_api = SyncTestRunConfigsApi(self.client)
         self.version_api = SyncVersionApi(self.client)
-        self.utils_api = SyncUtilsApi(self.client)
         self.devices_api = SyncDevicesApi(self.client)
 
 
@@ -112,15 +109,19 @@ class ApiClient:
         """
         return get_event_loop().run_until_complete(self.request(type_=type_, **kwargs))
 
-    async def send(self, request: Request, type_: Type[T]) -> T | str:
+    async def send(self, request: Request, type_: Type[T]) -> T | str | None:
         response = await self.middleware(request, self.send_inner)
-        if response.status_code in [200, 201]:
+        if response.status_code in [200, 201, 204]:
             try:
                 # Use Pydantic v2 TypeAdapter for validation
+                if response.status_code == 204:
+                    return None
+                if type_ is None:
+                    return response.text
                 adapter = TypeAdapter(type_)
                 if type_ == bytes:
                     return adapter.validate_python(response.content)
-                return adapter.validate_python(response.json()) if type_ else response.text
+                return adapter.validate_python(response.json())
             except Exception as e:
                 raise ResponseHandlingException(e)
         raise UnexpectedResponse.for_response(response)
