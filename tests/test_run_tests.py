@@ -133,6 +133,8 @@ class TestRunTestsCommand:
                         result = cli_runner.invoke(
                             run_tests,
                             [
+                                "--project-id",
+                                "1",
                                 "--tests-list",
                                 "TC-ACE-1.1",
                                 "--config",
@@ -185,7 +187,15 @@ class TestRunTestsCommand:
 
                         # Act
                         result = cli_runner.invoke(
-                            run_tests, ["--tests-list", "TC-ACE-1.1", "--pics-config-folder", str(mock_pics_dir)]
+                            run_tests,
+                            [
+                                "--project-id",
+                                "1",
+                                "--tests-list",
+                                "TC-ACE-1.1",
+                                "--pics-config-folder",
+                                str(mock_pics_dir),
+                            ],
                         )
 
         # Assert
@@ -324,7 +334,15 @@ class TestRunTestsCommand:
         """Test run tests with non-existent PICS directory."""
         # Act
         result = cli_runner.invoke(
-            run_tests, ["--tests-list", "TC-ACE-1.1", "--pics-config-folder", "nonexistent_pics_dir"]
+            run_tests,
+            [
+                "--project-id",
+                "1",
+                "--tests-list",
+                "TC-ACE-1.1",
+                "--pics-config-folder",
+                "nonexistent_pics_dir",
+            ],
         )
 
         # Assert
@@ -575,7 +593,17 @@ class TestRunTestsCommand:
         with patch("th_cli.commands.run_tests._parse_extra_args", side_effect=fake_parse):
             result = cli_runner.invoke(
                 run_tests,
-                ["--tests-list", "TC-ACE-1.1", "--", "--int-arg", "PIXIT.X:1", "--some-runner-flag", "5"],
+                [
+                    "--project-id",
+                    "1",
+                    "--tests-list",
+                    "TC-ACE-1.1",
+                    "--",
+                    "--int-arg",
+                    "PIXIT.X:1",
+                    "--some-runner-flag",
+                    "5",
+                ],
             )
 
         # Assert
@@ -781,7 +809,15 @@ class TestRunTestsCommand:
 
                         # Act
                         result = cli_runner.invoke(
-                            run_tests, ["--tests-list", "TC-ACE-1.1", "--title", "Custom Logger Test"]
+                            run_tests,
+                            [
+                                "--project-id",
+                                "1",
+                                "--tests-list",
+                                "TC-ACE-1.1",
+                                "--title",
+                                "Custom Logger Test",
+                            ],
                         )
 
         # Assert
@@ -880,7 +916,15 @@ class TestRunTestsCommand:
 
                         # Act
                         result = cli_runner.invoke(
-                            run_tests, ["--tests-list", "TC-ACE-1.1", "--config", str(mock_json_config_file)]
+                            run_tests,
+                            [
+                                "--project-id",
+                                "1",
+                                "--tests-list",
+                                "TC-ACE-1.1",
+                                "--config",
+                                str(mock_json_config_file),
+                            ],
                         )
 
         # Assert
@@ -930,7 +974,7 @@ class TestRunTestsCommand:
                         # Act
                         result = cli_runner.invoke(
                             run_tests,
-                            ["--tests-list", "TC-ACE-1.1", "--prompt-timeout", "300"],
+                            ["--project-id", "1", "--tests-list", "TC-ACE-1.1", "--prompt-timeout", "300"],
                         )
 
         # Assert
@@ -981,6 +1025,8 @@ class TestRunTestsCommand:
                         result = cli_runner.invoke(
                             run_tests,
                             [
+                                "--project-id",
+                                "1",
                                 "--tests-list",
                                 "TC-ACE-1.1",
                                 "--config",
@@ -1447,6 +1493,8 @@ class TestRunTestsWithExtraArgs:
             result = cli_runner.invoke(
                 run_tests,
                 [
+                    "--project-id",
+                    "1",
                     "--tests-list",
                     "TC-ACE-1.1",
                     "--",
@@ -1551,7 +1599,17 @@ class TestRunTestsWithExtraArgs:
             # Act
             result = cli_runner.invoke(
                 run_tests,
-                ["--tests-list", "TC-ACE-1.1", "--config", str(mock_json_config_file), "--", "--int-arg", "endpoint:2"],
+                [
+                    "--project-id",
+                    "1",
+                    "--tests-list",
+                    "TC-ACE-1.1",
+                    "--config",
+                    str(mock_json_config_file),
+                    "--",
+                    "--int-arg",
+                    "endpoint:2",
+                ],
             )
 
         # Assert
