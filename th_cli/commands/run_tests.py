@@ -47,7 +47,6 @@ from th_cli.execution_time import build_execution_time_summary, format_execution
 from th_cli.test_run.camera.two_way_talk_handler import TwoWayTalkHandler
 from th_cli.test_run.websocket import IncompleteTestRunError, TestRunSocket
 from th_cli.utils import (
-    DEFAULT_CLI_PROJECT_NAME,
     build_test_selection,
     convert_nested_to_dict,
     load_json_config,
@@ -182,10 +181,9 @@ class _RunTestsCommand(click.Command):
 )
 @click.option(
     "--project-id",
+    required=True,
     type=int,
-    help=colorize_help(
-        "Project ID that this test run belongs to. " "If not provided, uses the default 'CLI Project Execution' in TH."
-    ),
+    help=colorize_help("Project ID that this test run belongs to (required)."),
 )
 @click.option(
     "--no-color",
@@ -224,10 +222,10 @@ async def run_tests(
     ctx: click.Context,
     title: str,
     tests_list: str,
+    project_id: int,
     config: str | None = None,
     pics_config_folder: str | None = None,
     tc_params_file: str | None = None,
-    project_id: int | None = None,
     no_color: bool = False,
     no_streaming: bool = False,
     prompt_timeout: int | None = None,
@@ -243,7 +241,7 @@ async def run_tests(
         config: Optional path to JSON configuration file
         pics_config_folder: Optional path to directory containing PICS XML files
         tc_params_file: Optional path to TC parameters mapping JSON file
-        project_id: Optional project ID for the test run
+        project_id: Project ID the test run belongs to (required)
         time_summary: Whether to print the execution time summary at the end
         timing_json: Optional path to write the execution time summary as JSON
         no_color: Flag to disable colored output
@@ -492,34 +490,20 @@ async def _report_execution_time(
         click.echo(colorize_error(f"Could not print execution time summary: {e}"), err=True)
 
 
-async def _get_cli_project(async_apis: AsyncApis, project_id: int | None = None) -> m.Project:
+async def _get_cli_project(async_apis: AsyncApis, project_id: int) -> m.Project:
     """Retrieve the project to use for the CLI test run execution.
     Args:
         async_apis: AsyncApis instance for making API calls
-        project_id: Optional project ID to retrieve. If None, retrieves the default CLI project.
+        project_id: ID of the project to retrieve.
     Returns:
         Project object to use for the test run execution
     Raises:
-        CLIError: If the specified project ID does not exist or if the default CLI project cannot be found
+        CLIError: If the specified project ID does not exist or cannot be retrieved
     """
-    projects_api = async_apis.projects_api
-
-    if project_id is not None:
-        try:
-            return await projects_api.read_project_api_v1_projects__id__get(id=project_id)
-        except UnexpectedResponse as e:
-            raise CLIError(f"Could not retrieve project with ID '{project_id}': {e}")
-
-    # If no project ID provided, search for the default CLI project by name
     try:
-        projects = await projects_api.read_projects_api_v1_projects__get(skip=0, limit=None)
-        for project in projects:
-            if project.name == DEFAULT_CLI_PROJECT_NAME:
-                return project
+        return await async_apis.projects_api.read_project_api_v1_projects__id__get(id=project_id)
     except UnexpectedResponse as e:
-        click.echo(colorize_warning(f"Warning: Could not retrieve CLI default project: {e}"))
-
-    return None
+        raise CLIError(f"Could not retrieve project with ID '{project_id}': {e}")
 
 
 async def _get_project_config(async_apis: AsyncApis, cli_project: m.Project | None = None) -> dict[str, Any]:
@@ -663,9 +647,9 @@ async def _create_new_test_run_cli(
     async_apis: AsyncApis,
     selected_tests: dict[str, Any],
     title: str,
+    project_id: int,
     execution_config: dict[str, Any] | None = None,
     execution_pics: dict[str, Any] | None = None,
-    project_id: int | None = None,
 ) -> m.TestRunExecutionWithChildren:
     """Create a new test run execution via the CLI.
 
@@ -673,9 +657,9 @@ async def _create_new_test_run_cli(
         async_apis: AsyncApis instance for making API calls
         selected_tests: Dictionary of selected test cases
         title: Title for the test run
+        project_id: ID of the project the test run belongs to
         execution_config: Optional execution-specific configuration (temporary)
         execution_pics: Optional execution-specific PICS (temporary)
-        project_id: Optional project ID
 
     Returns:
         Created TestRunExecutionWithChildren object

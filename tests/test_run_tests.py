@@ -83,7 +83,7 @@ class TestRunTestsCommand:
             mock_socket_class.return_value = mock_socket
 
             # Act
-            result = cli_runner.invoke(run_tests, ["--tests-list", "TC-ACE-1.1,TC-ACE-1.2"])
+            result = cli_runner.invoke(run_tests, ["--project-id", "1", "--tests-list", "TC-ACE-1.1,TC-ACE-1.2"])
 
         # Assert
         assert result.exit_code == 0
@@ -275,7 +275,9 @@ class TestRunTestsCommand:
                             mock_socket_class.return_value = mock_socket
 
                             # Act
-                            result = cli_runner.invoke(run_tests, ["--tests-list", "TC-ACE-1.1", "--no-color"])
+                            result = cli_runner.invoke(
+                                run_tests, ["--project-id", "1", "--tests-list", "TC-ACE-1.1", "--no-color"]
+                            )
 
         # Assert
         assert result.exit_code == 0
@@ -284,7 +286,7 @@ class TestRunTestsCommand:
     def test_run_tests_invalid_test_ids(self, cli_runner: CliRunner) -> None:
         """Test run tests with invalid test IDs format."""
         # Act
-        result = cli_runner.invoke(run_tests, ["--tests-list", "invalid-test-id,another-invalid"])
+        result = cli_runner.invoke(run_tests, ["--project-id", "1", "--tests-list", "invalid-test-id,another-invalid"])
 
         # Assert
         assert result.exit_code == 1
@@ -301,7 +303,7 @@ class TestRunTestsCommand:
     def test_run_tests_empty_test_list(self, cli_runner: CliRunner, empty_test_id: str) -> None:
         """Test run tests with empty test list."""
         # Act
-        result = cli_runner.invoke(run_tests, ["--tests-list", empty_test_id])
+        result = cli_runner.invoke(run_tests, ["--project-id", "1", "--tests-list", empty_test_id])
 
         # Assert
         assert result.exit_code == 1
@@ -310,7 +312,9 @@ class TestRunTestsCommand:
     def test_run_tests_config_file_not_found(self, cli_runner: CliRunner) -> None:
         """Test run tests with non-existent config file."""
         # Act
-        result = cli_runner.invoke(run_tests, ["--tests-list", "TC-ACE-1.1", "--config", "nonexistent.json"])
+        result = cli_runner.invoke(
+            run_tests, ["--project-id", "1", "--tests-list", "TC-ACE-1.1", "--config", "nonexistent.json"]
+        )
 
         # Assert
         assert result.exit_code == 1
@@ -334,7 +338,7 @@ class TestRunTestsCommand:
             "th_cli.commands.run_tests.get_client", side_effect=ConfigurationError("Could not connect to server")
         ):
             # Act
-            result = cli_runner.invoke(run_tests, ["--tests-list", "TC-ACE-1.1"])
+            result = cli_runner.invoke(run_tests, ["--project-id", "1", "--tests-list", "TC-ACE-1.1"])
 
         # Assert
         assert result.exit_code == 1
@@ -351,7 +355,7 @@ class TestRunTestsCommand:
         with patch("th_cli.commands.run_tests.get_client", return_value=mock_api_client):
             with patch("th_cli.commands.run_tests.AsyncApis", return_value=mock_async_apis):
                 # Act
-                result = cli_runner.invoke(run_tests, ["--tests-list", "TC-ACE-1.1"])
+                result = cli_runner.invoke(run_tests, ["--project-id", "1", "--tests-list", "TC-ACE-1.1"])
 
         # Assert
         assert result.exit_code == 1
@@ -374,7 +378,7 @@ class TestRunTestsCommand:
             ):
                 with patch("th_cli.commands.run_tests.convert_nested_to_dict", return_value=sample_default_config_dict):
                     # Act
-                    result = cli_runner.invoke(run_tests, ["--tests-list", "TC-ACE-1.1"])
+                    result = cli_runner.invoke(run_tests, ["--project-id", "1", "--tests-list", "TC-ACE-1.1"])
 
         # Assert
         assert result.exit_code == 1
@@ -408,7 +412,7 @@ class TestRunTestsCommand:
             ):
                 with patch("th_cli.commands.run_tests.convert_nested_to_dict", return_value=sample_default_config_dict):
                     # Act
-                    result = cli_runner.invoke(run_tests, ["--tests-list", "TC-ACE-1.1"])
+                    result = cli_runner.invoke(run_tests, ["--project-id", "1", "--tests-list", "TC-ACE-1.1"])
 
         # Assert
         assert result.exit_code == 1
@@ -456,7 +460,7 @@ class TestRunTestsCommand:
                         mock_socket_class.return_value = mock_socket
 
                         # Act
-                        result = cli_runner.invoke(run_tests, ["--tests-list", "TC-ACE-1.1"])
+                        result = cli_runner.invoke(run_tests, ["--project-id", "1", "--tests-list", "TC-ACE-1.1"])
 
         # Assert
         assert result.exit_code == 1
@@ -486,10 +490,62 @@ class TestRunTestsCommand:
         assert result.exit_code != 0
         assert "required" in result.output
 
+    def test_run_tests_requires_project_id(self, cli_runner: CliRunner) -> None:
+        """--project-id is mandatory: there is no default project to fall back to."""
+        # Act
+        result = cli_runner.invoke(run_tests, ["--tests-list", "TC-ACE-1.1"])
+
+        # Assert
+        assert result.exit_code == 2
+        assert "Missing option" in result.output
+        assert "--project-id" in result.output
+
+    def test_run_tests_help_does_not_mention_default_project(self, cli_runner: CliRunner) -> None:
+        """The removed 'CLI Project Execution' default must not be advertised."""
+        # Act
+        result = cli_runner.invoke(run_tests, ["--help"])
+
+        # Assert
+        assert result.exit_code == 0
+        assert "--project-id" in result.output
+        assert "CLI Project Execution" not in result.output
+
+    def test_run_tests_unknown_project_id_fails_without_creating_a_run(
+        self,
+        cli_runner: CliRunner,
+        mock_async_apis: Mock,
+        mock_api_client: Mock,
+    ) -> None:
+        """A project ID that does not exist aborts the run before anything is created."""
+        # Arrange
+        projects_api = mock_async_apis.projects_api.read_project_api_v1_projects__id__get
+        projects_api.side_effect = UnexpectedResponse(status_code=404, content=b'{"detail": "Project not found"}')
+        test_run_executions_api = mock_async_apis.test_run_executions_api
+        create_run = test_run_executions_api.create_cli_test_run_execution_api_v1_test_run_executions_cli_post
+
+        with (
+            patch("th_cli.commands.run_tests.get_client", return_value=mock_api_client),
+            patch("th_cli.commands.run_tests.AsyncApis", return_value=mock_async_apis),
+            patch(
+                "th_cli.commands.run_tests.test_logging.configure_logger_for_run", return_value="./test_logs/test.log"
+            ),
+        ):
+            # Act
+            result = cli_runner.invoke(run_tests, ["--tests-list", "TC-ACE-1.1", "--project-id", "999"])
+
+        # Assert
+        assert result.exit_code == 1
+        assert "Could not retrieve project with ID '999'" in result.output
+        projects_api.assert_awaited_once_with(id=999)
+        create_run.assert_not_awaited()
+        mock_async_apis.projects_api.read_projects_api_v1_projects__get.assert_not_called()
+
     def test_run_tests_rejects_unknown_option_before_separator(self, cli_runner: CliRunner) -> None:
         """A typo like --prompt_timeout must fail up front instead of reaching the test runner."""
         # Act
-        result = cli_runner.invoke(run_tests, ["--tests-list", "TC-ACE-1.1", "--prompt_timeout", "5"])
+        result = cli_runner.invoke(
+            run_tests, ["--project-id", "1", "--tests-list", "TC-ACE-1.1", "--prompt_timeout", "5"]
+        )
 
         # Assert
         assert result.exit_code == 2
@@ -500,7 +556,7 @@ class TestRunTestsCommand:
     def test_run_tests_rejects_unexpected_positional_argument(self, cli_runner: CliRunner) -> None:
         """Stray positional arguments before -- are errors, not silently ignored."""
         # Act
-        result = cli_runner.invoke(run_tests, ["--tests-list", "TC-ACE-1.1", "stray"])
+        result = cli_runner.invoke(run_tests, ["--project-id", "1", "--tests-list", "TC-ACE-1.1", "stray"])
 
         # Assert
         assert result.exit_code == 2
@@ -530,7 +586,7 @@ class TestRunTestsCommand:
     def test_run_tests_rejects_own_option_after_separator(self, cli_runner: CliRunner, misplaced: str) -> None:
         """An option of run-tests after -- would only reach the test runner, so say where it goes."""
         # Act
-        result = cli_runner.invoke(run_tests, ["--tests-list", "TC-ACE-1.1", "--", misplaced, "5"])
+        result = cli_runner.invoke(run_tests, ["--project-id", "1", "--tests-list", "TC-ACE-1.1", "--", misplaced, "5"])
 
         # Assert
         assert result.exit_code == 2
@@ -587,7 +643,7 @@ class TestRunTestsCommand:
                         mock_socket_class.return_value = mock_socket
 
                         # Act
-                        result = cli_runner.invoke(run_tests, ["--tests-list", test_list])
+                        result = cli_runner.invoke(run_tests, ["--project-id", "1", "--tests-list", test_list])
 
         # Assert
         assert result.exit_code == 0
@@ -635,7 +691,9 @@ class TestRunTestsCommand:
                             mock_socket_class.return_value = mock_socket
 
                             # Act
-                            result = cli_runner.invoke(run_tests, ["--tests-list", "TC-ACE-1.1,TC-ACE-1.2"])
+                            result = cli_runner.invoke(
+                                run_tests, ["--project-id", "1", "--tests-list", "TC-ACE-1.1,TC-ACE-1.2"]
+                            )
 
         # Assert
         assert result.exit_code == 0
@@ -675,7 +733,9 @@ class TestRunTestsCommand:
                         )
 
                         # Act
-                        result = cli_runner.invoke(run_tests, ["--tests-list", "TC-ACE-1.1,TC-TYPO-9.9"])
+                        result = cli_runner.invoke(
+                            run_tests, ["--project-id", "1", "--tests-list", "TC-ACE-1.1,TC-TYPO-9.9"]
+                        )
 
         # Assert
         assert result.exit_code == 1
@@ -766,7 +826,7 @@ class TestRunTestsCommand:
                         mock_socket_class.return_value = mock_socket
 
                         # Act
-                        result = cli_runner.invoke(run_tests, ["--tests-list", "TC-ACE-1.1"])
+                        result = cli_runner.invoke(run_tests, ["--project-id", "1", "--tests-list", "TC-ACE-1.1"])
 
         # Assert
         assert result.exit_code == 0
@@ -948,7 +1008,7 @@ class TestRunTestsCommand:
     def test_run_tests_invalid_test_id_formats(self, cli_runner: CliRunner, invalid_test_id: str) -> None:
         """Test run tests with various invalid test ID formats."""
         # Act
-        result = cli_runner.invoke(run_tests, ["--tests-list", invalid_test_id])
+        result = cli_runner.invoke(run_tests, ["--project-id", "1", "--tests-list", invalid_test_id])
 
         # Assert
         assert result.exit_code == 1
@@ -960,7 +1020,7 @@ class TestRunTestsCommand:
         with patch("th_cli.commands.run_tests.get_client", return_value=mock_api_client):
             with patch("th_cli.commands.run_tests.AsyncApis", side_effect=Exception("API creation failed")):
                 # Act
-                result = cli_runner.invoke(run_tests, ["--tests-list", "TC-ACE-1.1"])
+                result = cli_runner.invoke(run_tests, ["--project-id", "1", "--tests-list", "TC-ACE-1.1"])
 
         # Assert
         assert result.exit_code == 1
@@ -1011,7 +1071,7 @@ class TestRunTestsExitCodeAndSummary:
             mock_socket.format_results_summary.return_value = results_summary
             mock_socket_class.return_value = mock_socket
 
-            return cli_runner.invoke(run_tests, ["--tests-list", "TC-ACE-1.1,TC-ACE-1.2"])
+            return cli_runner.invoke(run_tests, ["--project-id", "1", "--tests-list", "TC-ACE-1.1,TC-ACE-1.2"])
 
     def test_all_passed_exits_zero_with_summary(
         self,
@@ -1089,7 +1149,7 @@ class TestRunTestsExitCodeAndSummary:
         """[Test Case 4] Infrastructure failures still surface as CLIError, not the results summary."""
         with patch("th_cli.commands.run_tests.get_client", return_value=mock_api_client):
             with patch("th_cli.commands.run_tests.AsyncApis", side_effect=Exception("connection refused")):
-                result = cli_runner.invoke(run_tests, ["--tests-list", "TC-ACE-1.1"])
+                result = cli_runner.invoke(run_tests, ["--project-id", "1", "--tests-list", "TC-ACE-1.1"])
 
         assert result.exit_code == 1
         assert "connection refused" in result.output
@@ -1130,7 +1190,7 @@ class TestRunTestsExitCodeAndSummary:
             )
             mock_socket_class.return_value = mock_socket
 
-            result = cli_runner.invoke(run_tests, ["--tests-list", "TC-ACE-1.1,TC-ACE-1.2"])
+            result = cli_runner.invoke(run_tests, ["--project-id", "1", "--tests-list", "TC-ACE-1.1,TC-ACE-1.2"])
 
         assert result.exit_code == 1
         assert "Results:" not in result.output
@@ -1171,7 +1231,7 @@ class TestRunTestsExitCodeAndSummary:
             mock_socket.test_case_final_states = {(0, 0): "passed"}
             mock_socket_class.return_value = mock_socket
 
-            result = cli_runner.invoke(run_tests, ["--tests-list", "TC-ACE-1.1,TC-ACE-1.2"])
+            result = cli_runner.invoke(run_tests, ["--project-id", "1", "--tests-list", "TC-ACE-1.1,TC-ACE-1.2"])
 
         assert result.exit_code == 1
         assert "Results:" not in result.output
@@ -1337,7 +1397,9 @@ class TestRunTestsWithExtraArgs:
             mock_socket_class.return_value = mock_socket
 
             # Act
-            result = cli_runner.invoke(run_tests, ["--tests-list", "TC-ACE-1.1", "--", "--int-arg", "endpoint:2"])
+            result = cli_runner.invoke(
+                run_tests, ["--project-id", "1", "--tests-list", "TC-ACE-1.1", "--", "--int-arg", "endpoint:2"]
+            )
 
         # Assert
         assert result.exit_code == 0
@@ -1441,7 +1503,7 @@ class TestRunTestsWithExtraArgs:
             mock_socket_class.return_value = mock_socket
 
             # Act
-            result = cli_runner.invoke(run_tests, ["--tests-list", "TC-ACE-1.1"])
+            result = cli_runner.invoke(run_tests, ["--project-id", "1", "--tests-list", "TC-ACE-1.1"])
 
         # Assert
         assert result.exit_code == 0
@@ -1540,7 +1602,9 @@ class TestRunTestsWithExtraArgs:
             mock_socket_class.return_value = mock_socket
 
             # Act
-            result = cli_runner.invoke(run_tests, ["--tests-list", "TC-ACE-1.1", "--", "--int-arg", "endpoint:2"])
+            result = cli_runner.invoke(
+                run_tests, ["--project-id", "1", "--tests-list", "TC-ACE-1.1", "--", "--int-arg", "endpoint:2"]
+            )
 
         # Assert
         assert result.exit_code == 0
@@ -1751,6 +1815,7 @@ class TestCreateNewTestRunInvalidConfig:
                 async_apis,
                 selected_tests={"suite": {}},
                 title="t",
+                project_id=1,
                 execution_config={"dut_config": {"pairing_mode": "bogus"}},
             )
 

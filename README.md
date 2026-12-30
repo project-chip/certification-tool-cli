@@ -141,10 +141,15 @@ the same for every test: the parameters of an individual test are not part of th
 
 ### run-tests
 
-Run `th-cli run-tests --tests-list <tests> [--title, -n <title>] [--config, -c <config>] [--pics-config-folder, -p <pics-config-folder>] [--tc-params-file, -m <mapping-file>] [--project-id <ID>] [--no-color] [--no-streaming] [--prompt-timeout <seconds>] [--no-time-summary] [--timing-json <file>] [-- <extra-sdk-args>]` to start a new test execution.
+Run `th-cli run-tests --tests-list <tests> --project-id <ID> [--title, -n <title>] [--config, -c <config>] [--pics-config-folder, -p <pics-config-folder>] [--tc-params-file, -m <mapping-file>] [--no-color] [--no-streaming] [--prompt-timeout <seconds>] [--no-time-summary] [--timing-json <file>] [-- <extra-sdk-args>]` to start a new test execution.
 
 Required:
 - `--tests-list`: Comma-separated list of test case identifiers (e.g. --tests-list TC-ACE-1.1,TC_ACE_1_3)
+- `--project-id`: ID of the project that this test run belongs to (use `th-cli project list` to find it). The run fails if the project does not exist.
+
+> **Breaking change:** `--project-id` is now mandatory. Earlier versions fell back to a default project named
+> "CLI Project Execution" when it was omitted; that default no longer exists. Scripts that call `run-tests` without
+> `--project-id` must be updated.
 
 Optional:
 - `--title`: Custom title for the test run. If not provided, the current timestamp will be used as the default.
@@ -155,7 +160,6 @@ Optional:
   This allows the same JSON file to work with `project create`, `project update`, and `run-tests` commands. If not provided, the project's default configuration will be used.
 - `--pics-config-folder`: Path to the folder that contains PICS files. If not specified, no PICS file will be used.
 - `--tc-params-file`, `-m`: Path to a JSON file that maps TC IDs to their `test_parameters` (e.g. `int-arg`, `string-arg`, `timeout`). TC IDs are matched case-insensitively with the separators `-`, `_` and `.` normalised, and TC IDs not found in the file are silently skipped. Precedence, lowest to highest: project config, `--tc-params-file`, `--config` file, `--` inline args. See the *TC Parameters Mapping File* section of the Matter TH User Guide.
-- `--project-id`: Project ID that this test run belongs to. If not provided, uses the default 'CLI Project Execution' in TH.
 - `--no-color`: Disable all colors from the CLI's output text of this test run execution
 - `--no-streaming`: Disable the real-time log streaming via web browser (enabled by default).
 - `--prompt-timeout`: Override the user-prompt response timeout, in seconds, for this run only (`th_config.prompt_timeout_seconds`).
@@ -201,16 +205,16 @@ You can pass additional arguments directly to the SDK container test execution u
 Examples:
 ```bash
 # Enable trace logging for all tests in the run
-th-cli run-tests -t TC-ACE-1.1 -- --trace-to json:log
+th-cli run-tests -t TC-ACE-1.1 --project-id 1 -- --trace-to json:log
 
 # Pass boolean argument
-th-cli run-tests -t TC-ACE-1.1,TC-ACE-1.2 -- --bool-arg flag:true
+th-cli run-tests -t TC-ACE-1.1,TC-ACE-1.2 --project-id 1 -- --bool-arg flag:true
 
 # Pass multiple extra arguments
-th-cli run-tests -t TC-ACE-1.1 -- --timeout 60 --int-arg some-arg:1 --bool-arg flag:true
+th-cli run-tests -t TC-ACE-1.1 --project-id 1 -- --timeout 60 --int-arg some-arg:1 --bool-arg flag:true
 
 # Combine with other CLI options
-th-cli run-tests -t TC-ACE-1.1 --config my-config.json --no-color -- --trace-to json:log
+th-cli run-tests -t TC-ACE-1.1 --project-id 1 --config my-config.json --no-color -- --trace-to json:log
 ```
 
 Common SDK test arguments you might want to use for example:
@@ -335,8 +339,8 @@ Run `th-cli project logs --id {id}` to download all logs of a project as a singl
 By default, the CLI application presents colored texts for all the available commands, specially for the log of test run executions from the `th-cli run-tests` command.
 If the users need to disable the colors from the tool's output, they may use one of the options presented below:
 
-1. Use the option flag `--no-color` from the `run-tests` command to remove color for that execution (e.g `th-cli run-tests --no-color -t TC-ACE-1.1`)
-2. Prepend the environment variable `TH_CLI_NO_COLOR` set to True to the `run-test` command (e.g `TH_CLI_NO_COLOR=1 th-cli run-tests -t TC-ACE-1.1`)
+1. Use the option flag `--no-color` from the `run-tests` command to remove color for that execution (e.g `th-cli run-tests --no-color -t TC-ACE-1.1 --project-id 1`)
+2. Prepend the environment variable `TH_CLI_NO_COLOR` set to True to the `run-test` command (e.g `TH_CLI_NO_COLOR=1 th-cli run-tests -t TC-ACE-1.1 --project-id 1`)
 3. Export the environment variable and use the CLI normally on the same terminal instance (e.g Use `export TH_CLI_NO_COLOR=1` before using the CLI commands)
 
 For the item `3` above, it's possible to change permanently adding the `TH_CLI_NO_COLOR=1` variable to the shell profile (e.g. `~/.bashrc`).
