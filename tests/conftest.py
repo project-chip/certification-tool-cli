@@ -183,6 +183,16 @@ def mock_async_apis(mock_api_client: Mock) -> Mock:
     """Create mock asynchronous APIs."""
     mock_apis = Mock(spec=AsyncApis)
     mock_apis.projects_api = AsyncMock()
+    # run-tests always looks up its (mandatory) project by ID. Return a project without its own
+    # config/PICS so the run falls back to the default config and empty PICS.
+    mock_apis.projects_api.read_project_api_v1_projects__id__get.return_value = api_models.Project(
+        id=1,
+        name="Test Project",
+        config=None,
+        pics=None,
+        created_at=fake.date_time(),
+        updated_at=fake.date_time(),
+    )
     mock_apis.test_collections_api = AsyncMock()
     mock_apis.test_run_executions_api = AsyncMock()
     mock_apis.versions_api = AsyncMock()
